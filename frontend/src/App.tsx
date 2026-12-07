@@ -14,7 +14,7 @@ import {
   API, fetchPages, isPageable, parseFile,
   type BenchmarkSummary, type PagesResult, type ParseResult,
 } from './lib/api'
-import { LEVEL_ORDER, countByLevel } from './lib/boxes'
+import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel } from './lib/boxes'
 import { formatBytes } from './lib/format'
 import { PARSERS } from './lib/parsers'
 
@@ -314,6 +314,12 @@ export default function App() {
         </header>
 
         <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-8 sm:py-9">
+          {/* Always mounted, only hidden: leaving Compare mid-run keeps its
+              results and lets the run finish instead of losing paid results. */}
+          <div hidden={activeNav !== 'Compare'}>
+            <CompareView file={file} onSelectFile={selectFile} onClearFile={clearFile} />
+          </div>
+
           {activeNav === 'Benchmark' ? (
             <>
               <div className="mb-8 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
@@ -546,8 +552,8 @@ export default function App() {
                       <button onClick={() => setPreviewTab('output')} className={`border-b-2 pb-3 text-xs font-semibold ${previewTab === 'output' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>Parsed output</button>
                       <button onClick={() => setPreviewTab('preview')} className={`inline-flex items-center gap-1.5 border-b-2 pb-3 text-xs font-semibold ${previewTab === 'preview' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>
                         <ScanSearch size={14} /> Bounding boxes
-                        {result.boxes.length > 0 && (
-                          <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">{result.boxes.length.toLocaleString()}</span>
+                        {finestCount(result).count > 0 && (
+                          <span title={finestCountLabel(result)} className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">{finestCount(result).count.toLocaleString()}</span>
                         )}
                       </button>
                     </div>
@@ -597,7 +603,7 @@ export default function App() {
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {[
                         { label: 'Processing time', value: `${result.latency_seconds.toFixed(2)}s`, note: result.cold_start ? 'Includes model loading (first run)' : 'End-to-end API timing', icon: Clock3, color: 'text-indigo-600', bg: 'bg-indigo-50' },
-                        { label: 'Boxes found', value: result.boxes.length.toLocaleString(), note: boxSummary(result), icon: ScanSearch, color: 'text-sky-600', bg: 'bg-sky-50' },
+                        { label: 'Boxes found', value: finestCountLabel(result), note: boxSummary(result), icon: ScanSearch, color: 'text-sky-600', bg: 'bg-sky-50' },
                         { label: 'Tables detected', value: result.table_count == null ? 'Not available' : String(result.table_count), note: 'From the parser\'s structured output', icon: Table2, color: 'text-teal-600', bg: 'bg-teal-50' },
                         { label: 'Output size', value: formatBytes(result.output_bytes), note: `${result.output_characters.toLocaleString()} characters`, icon: FileText, color: 'text-emerald-600', bg: 'bg-emerald-50' },
                         { label: 'Input size', value: formatBytes(result.input_bytes), note: result.format.toUpperCase() + ' document', icon: Gauge, color: 'text-amber-600', bg: 'bg-amber-50' },
@@ -638,9 +644,7 @@ export default function App() {
                 </section>
               )}
             </>
-          ) : activeNav === 'Compare' ? (
-            <CompareView file={file} onSelectFile={selectFile} onClearFile={clearFile} />
-          ) : (
+          ) : activeNav === 'Compare' ? null : (
             <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm sm:p-12">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600"><Layers3 size={23} /></div>
               <h1 className="mt-5 text-2xl font-bold text-slate-900">{activeNav}</h1>

@@ -5,6 +5,8 @@ import type { Box, BoxKind, BoxLevel, ParseResult } from '../src/lib/api.ts'
 import {
   computeBadges,
   defaultLevel,
+  finestCount,
+  finestCountLabel,
   finestLevel,
   toPixelRect,
   visibleBoxes,
@@ -97,4 +99,16 @@ test('computeBadges counts boxes at each parser\'s own finest level', () => {
     done('B', result(2.0, blocks(8), 20)),
   ]
   assert.deepEqual(computeBadges(entries), { A: ['fastest'], B: ['most_boxes', 'most_text'] })
+})
+
+test('finestCount counts only the most detailed level', () => {
+  assert.deepEqual(finestCount(result(1, [...blocks(4), ...lines(6)], 0)), { level: 'line', count: 6 })
+  assert.deepEqual(finestCount(result(1, blocks(3), 0)), { level: 'block', count: 3 })
+  assert.deepEqual(finestCount(result(1, [], 0)), { level: null, count: 0 })
+})
+
+test('finestCountLabel names the level it counted', () => {
+  assert.equal(finestCountLabel(result(1, [...blocks(4), ...lines(6)], 0)), '6 lines')
+  assert.equal(finestCountLabel(result(1, blocks(1), 0)), '1 block')
+  assert.equal(finestCountLabel(result(1, [], 0)), '0 boxes')
 })

@@ -13,6 +13,7 @@ import {
   computeBadges,
   countByLevel,
   defaultLevel,
+  finestCount,
   type Badge,
   type CompareEntry,
 } from '../lib/boxes'
@@ -118,7 +119,8 @@ function ParserCard({
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-400">Boxes</div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-slate-900">{result.boxes.length.toLocaleString()}</div>
+              <div className="mt-1 text-lg font-bold tabular-nums text-slate-900">{finestCount(result).count.toLocaleString()}</div>
+              {finestCount(result).level && <div className="text-[10px] leading-3 text-slate-500">{finestCount(result).level} level</div>}
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-400">Characters</div>

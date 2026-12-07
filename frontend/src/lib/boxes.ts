@@ -60,6 +60,25 @@ export function toPixelRect(box: Box, widthPx: number, heightPx: number) {
   }
 }
 
+/**
+ * Boxes at the parser's most detailed level only. Adding levels together
+ * would count the same text two or three times (block + line + word).
+ */
+export function finestCount(result: Pick<ParseResult, 'boxes' | 'box_levels'>): {
+  level: BoxLevel | null
+  count: number
+} {
+  const level = finestLevel(result.box_levels)
+  return { level, count: level === null ? 0 : result.boxes.filter((box) => box.level === level).length }
+}
+
+/** e.g. "34 words", "1 block", "0 boxes". */
+export function finestCountLabel(result: Pick<ParseResult, 'boxes' | 'box_levels'>): string {
+  const { level, count } = finestCount(result)
+  if (level === null) return '0 boxes'
+  return `${count.toLocaleString()} ${level}${count === 1 ? '' : 's'}`
+}
+
 export function countByLevel(boxes: readonly Box[]): Partial<Record<BoxLevel, number>> {
   const counts: Partial<Record<BoxLevel, number>> = {}
   for (const box of boxes) counts[box.level] = (counts[box.level] ?? 0) + 1
@@ -79,11 +98,6 @@ export type CompareEntry = {
   status: 'queued' | 'running' | 'done' | 'failed'
   result?: ParseResult
   error?: string
-}
-
-function finestBoxCount(result: ParseResult): number {
-  const level = finestLevel(result.box_levels)
-  return level === null ? 0 : result.boxes.filter((box) => box.level === level).length
 }
 
 /**
@@ -108,7 +122,7 @@ export function computeBadges(entries: readonly CompareEntry[]): Record<string, 
   }
 
   award('fastest', (result) => result.latency_seconds, 'min')
-  award('most_boxes', finestBoxCount, 'max')
+  award('most_boxes', (result) => finestCount(result).count, 'max')
   award('most_text', (result) => result.output_characters, 'max')
 
   return badges
