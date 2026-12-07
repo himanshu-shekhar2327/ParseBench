@@ -10,8 +10,9 @@ import BenchmarkCharts from './components/BenchmarkCharts'
 import BoxViewer from './components/BoxViewer'
 import CompareView from './components/CompareView'
 import FileDrop from './components/FileDrop'
+import RunsHistoryView from './components/RunsHistoryView'
 import {
-  API, fetchPages, isPageable, parseFile,
+  API, ApiError, fetchPages, isPageable, parseFile,
   type BenchmarkSummary, type PagesResult, type ParseResult,
 } from './lib/api'
 import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel } from './lib/boxes'
@@ -143,12 +144,16 @@ export default function App() {
   const [pages, setPages] = useState<{ file: File; result: PagesResult } | null>(null)
   const [pagesLoading, setPagesLoading] = useState(false)
   const [pagesError, setPagesError] = useState('')
+  // The saved run a failed Benchmark parse was recorded as, if any.
+  const [errorRunId, setErrorRunId] = useState<number | null>(null)
+  const [openRunId, setOpenRunId] = useState<number | null>(null)
 
   function selectFile(next: File | undefined) {
     if (!next) return
     setFile(next)
     setResult(null)
     setError('')
+    setErrorRunId(null)
     setPages(null)
     setPagesError('')
   }
@@ -157,8 +162,28 @@ export default function App() {
     setFile(null)
     setResult(null)
     setError('')
+    setErrorRunId(null)
     setPages(null)
     setPagesError('')
+  }
+
+  function openRun(id: number) {
+    setOpenRunId(id)
+    setActiveNav('Runs history')
+  }
+
+  /** Load a document (and optionally a parser) on the Benchmark page. Nothing runs until Run is clicked. */
+  function openInBenchmark(next: File, parserId?: string) {
+    selectFile(next)
+    if (parserId && PARSERS.some((p) => p.id === parserId)) setParser(parserId)
+    setOpenRunId(null)
+    setActiveNav('Benchmark')
+  }
+
+  function openInCompare(next: File) {
+    selectFile(next)
+    setOpenRunId(null)
+    setActiveNav('Compare')
   }
 
   async function loadPages(target: File) {
@@ -183,17 +208,24 @@ export default function App() {
 
     setLoading(true)
     setError('')
+    setErrorRunId(null)
     setResult(null)
 
     try {
       setResult(await parseFile(parser, file))
       void loadPages(file)
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? `${e.message}. Ensure the FastAPI backend is running on port 8000.`
-          : 'Unable to reach the parser API.',
-      )
+      if (e instanceof ApiError) {
+        // The backend answered, so it is running; a saved failed run can be opened.
+        setError(e.message)
+        setErrorRunId(e.runId)
+      } else {
+        setError(
+          e instanceof Error
+            ? `${e.message}. Ensure the FastAPI backend is running on port 8000.`
+            : 'Unable to reach the parser API.',
+        )
+      }
     } finally {
       setLoading(false)
     }
@@ -261,15 +293,13 @@ export default function App() {
             <button
               key={name}
               onClick={() => {
+                if (name === 'Runs history') setOpenRunId(null)
                 setActiveNav(name)
                 setMobileMenu(false)
               }}
               className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] transition ${activeNav === name ? 'bg-indigo-500/15 font-semibold text-indigo-300' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}
             >
               <Icon size={17} /> {name}
-              {name === 'Runs history' && result && (
-                <span className="ml-auto rounded-md bg-white/10 px-2 py-0.5 text-[10px]">1</span>
-              )}
             </button>
           ))}
         </nav>
@@ -325,7 +355,7 @@ export default function App() {
               onClearFile={clearFile}
               selected={compareSelection}
               onSelectedChange={setCompareSelection}
-              onOpenRun={() => setActiveNav('Runs history')}
+              onOpenRun={openRun}
             />
           </div>
 
@@ -512,8 +542,13 @@ export default function App() {
               {error && (
                 <div role="alert" className="mt-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                   <X size={18} className="mt-0.5 shrink-0" />
-                  <div className="flex-1">{error}</div>
-                  <button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button>
+                  <div className="flex-1">
+                    {error}
+                    {errorRunId != null && (
+                      <button onClick={() => openRun(errorRunId)} className="mt-1.5 block text-xs font-semibold text-red-800 underline underline-offset-2">Saved to history · View</button>
+                    )}
+                  </div>
+                  <button aria-label="Dismiss error" onClick={() => { setError(''); setErrorRunId(null) }}><X size={15} /></button>
                 </div>
               )}
 
@@ -628,6 +663,14 @@ export default function App() {
                         </div>
                       ))}
                     </div>
+                    {typeof result.run_id === 'number' ? (
+                      <p className="mt-3 flex items-center gap-1.5 text-[11px] text-slate-500">
+                        <History size={13} className="text-indigo-500" /> Saved to history ·
+                        <button onClick={() => openRun(result.run_id as number)} className="font-semibold text-indigo-600 hover:text-indigo-800">View</button>
+                      </p>
+                    ) : result.run_id === null ? (
+                      <p className="mt-3 text-[11px] text-amber-700">Not saved (history store error, see backend log)</p>
+                    ) : null}
 
                     <div className="mt-5 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
                       <div className="flex items-center gap-3">
@@ -653,13 +696,20 @@ export default function App() {
                 </section>
               )}
             </>
-          ) : activeNav === 'Compare' ? null : (
+          ) : activeNav === 'Compare' ? null : activeNav === 'Runs history' ? (
+            <RunsHistoryView
+              openRunId={openRunId}
+              onOpenRunChange={setOpenRunId}
+              onRunAgain={openInBenchmark}
+              onOpenInCompare={openInCompare}
+              onGoToBenchmark={() => setActiveNav('Benchmark')}
+            />
+          ) : (
             <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm sm:p-12">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600"><Layers3 size={23} /></div>
               <h1 className="mt-5 text-2xl font-bold text-slate-900">{activeNav}</h1>
               <p className="mt-2 max-w-lg text-sm leading-6 text-slate-500">
-                {activeNav === 'Runs history' ? 'Run history persistence is not implemented yet. The current result remains available in the Benchmark view.' :
-                 activeNav === 'Documents' ? 'Document library and stored uploads are not implemented yet. Files are currently processed per request.' :
+                {activeNav === 'Documents' ? 'Document library and stored uploads are not implemented yet. Files are currently processed per request.' :
                  activeNav === 'Parsers' ? 'Available integrations: LiteParse, Docling, LlamaParse and Azure Document Intelligence. Select a parser from the Benchmark page to run it.' :
                  activeNav === 'API reference' ? 'Explore the FastAPI endpoints and test parser requests in the interactive API documentation.' :
                  'Workspace settings will be added in a future iteration.'}
