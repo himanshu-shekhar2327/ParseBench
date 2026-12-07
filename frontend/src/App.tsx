@@ -6,7 +6,8 @@ import {
   Menu, Play, Plus, Settings, ShieldCheck, UploadCloud, X,
 } from 'lucide-react'
 
-const API = 'http://127.0.0.1:8000'
+import { API, type BenchmarkSummary, type ParseResult } from './lib/api'
+import { PARSERS } from './lib/parsers'
 
 type OutputFormat = 'json' | 'markdown' | 'text' | 'table'
 
@@ -67,65 +68,12 @@ function getOutputForFormat(format: OutputFormat, markdown: string, filename: st
 }
 
 
-const parsers = [
-  { id: 'liteparse', name: 'LiteParse', detail: 'Fast local parsing', color: '#34d399' },
-  { id: 'docling', name: 'Docling', detail: 'Document understanding', color: '#60a5fa' },
-  { id: 'llamaparse', name: 'LlamaParse', detail: 'Cloud-based parsing', color: '#c084fc' },
-  { id: 'azure', name: 'Azure DI', detail: 'OCR and extraction', color: '#fbbf24' },
-]
-
 const nav = [
   { name: 'Benchmark', icon: BarChart3 },
   { name: 'Runs history', icon: History },
   { name: 'Documents', icon: FolderOpen },
   { name: 'Parsers', icon: Layers3 },
 ]
-
-type BenchmarkMetric = {
-  parser_id: string
-  parser_name: string
-  execution: string
-  sample_size: number
-  successful_runs: number
-  failed_runs: number
-  unsupported_runs: number
-  failure_rate_percent: number | null
-  median_latency_seconds: number | null
-  p95_latency_seconds: number | null
-  field_accuracy_percent: number | null
-  field_correct: number | null
-  field_total: number | null
-  structure_accuracy_percent: number | null
-  structure_correct: number | null
-  structure_total: number | null
-  cost_per_1000_pages_usd: number | null
-  runs_locally: boolean
-  notes: string[]
-}
-
-type BenchmarkSummary = {
-  source: string
-  metrics: BenchmarkMetric[]
-  methodology: {
-    failure_rate: string
-    accuracy: string
-    cost: string
-  }
-}
-
-type ParseResult = {
-  status: string
-  parser_id: string
-  parser_name: string
-  filename: string
-  format: string
-  input_bytes: number
-  latency_seconds: number
-  output_bytes: number
-  output_characters: number
-  output_markdown: string
-  error?: string
-}
 
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
@@ -243,7 +191,7 @@ export default function App() {
   }
 }
 
-  const selectedParser = parsers.find((p) => p.id === parser)!
+  const selectedParser = PARSERS.find((p) => p.id === parser)!
 
   return (
     <div className="min-h-screen bg-[#f5f7fb] text-slate-900">
@@ -495,7 +443,7 @@ export default function App() {
                   </div>
 
                   <div className="space-y-2.5">
-                    {parsers.map((p) => (
+                    {PARSERS.map((p) => (
                       <button key={p.id} onClick={() => { setParser(p.id); setResult(null); setError('') }} className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left transition ${parser === p.id ? 'border-indigo-300 bg-indigo-50/70 ring-1 ring-indigo-100' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'}`}>
                         <div className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: `${p.color}18`, color: p.color }}><Layers3 size={18} /></div>
                         <div className="min-w-0 flex-1">

@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import type { Box, BoxKind, BoxLevel, ParseResult } from '../src/lib/api.ts'
+import {
+  computeBadges,
+  defaultLevel,
+  finestLevel,
+  toPixelRect,
+  visibleBoxes,
+  type CompareEntry,
+} from '../src/lib/boxes.ts'
+
+function box(x0: number, y0: number, x1: number, y1: number, extra: Partial<Box> = {}): Box {
+  return { page: 1, x0, y0, x1, y1, kind: 'text', level: 'line', text: '', ...extra }
+}
+
+function result(latency: number, boxes: Box[], chars: number): ParseResult {
+  const levels = (['block', 'line', 'word'] as BoxLevel[]).filter((l) => boxes.some((b) => b.level === l))
+  return {
+    status: 'success', parser_id: 'x', parser_name: 'X', filename: 'a.pdf', format: '.pdf',
+    input_bytes: 1, latency_seconds: latency, output_bytes: chars, output_characters: chars,
+    output_markdown: '', boxes, box_levels: levels, boxes_note: null, table_count: null, cold_start: false,
+  }
+}
+
+function done(parserId: string, r: ParseResult): CompareEntry {
+  return { parserId, status: 'done', result: r }
+}
+
+const lines = (n: number) => Array.from({ length: n }, () => box(0.1, 0.1, 0.2, 0.2))
+const blocks = (n: number) => Array.from({ length: n }, () => box(0.1, 0.1, 0.2, 0.2, { level: 'block' }))
+
+test('defaultLevel prefers block, then line, then word', () => {
+  assert.equal(defaultLevel(['line', 'word']), 'line')
+  assert.equal(defaultLevel(['block', 'line', 'word']), 'block')
+  assert.equal(defaultLevel([]), null)
+})
+
+test('finestLevel prefers word, then line, then block', () => {
+  assert.equal(finestLevel(['block', 'line']), 'line')
+  assert.equal(finestLevel(['block']), 'block')
+  assert.equal(finestLevel([]), null)
+})
+
+test('visibleBoxes filters page, level and hidden kinds', () => {
+  const keep = box(0.1, 0.1, 0.2, 0.2, { kind: 'text', level: 'line' })
+  const all = [
+    keep,
+    box(0.1, 0.1, 0.2, 0.2, { page: 2 }),
+    box(0.1, 0.1, 0.2, 0.2, { level: 'word' }),
+    box(0.1, 0.1, 0.2, 0.2, { kind: 'table' }),
+  ]
+  assert.deepEqual(visibleBoxes(all, 1, 'line', new Set<BoxKind>(['table'])), [keep])
+})
+
+test('visibleBoxes with a null level shows nothing', () => {
+  assert.deepEqual(visibleBoxes([box(0.1, 0.1, 0.2, 0.2)], 1, null, new Set()), [])
+})
+
+test('toPixelRect scales fractions to image pixels', () => {
+  assert.deepEqual(toPixelRect(box(0.1, 0.1, 0.5, 0.2), 1000, 2000), { x: 100, y: 200, w: 400, h: 200 })
+})
+
+test('computeBadges ignores failed and running entries', () => {
+  const entries: CompareEntry[] = [
+    done('A', result(2.0, lines(10), 500)),
+    done('B', result(1.0, blocks(3), 900)),
+    { parserId: 'C', status: 'failed', error: 'boom' },
+    { parserId: 'D', status: 'running' },
+  ]
+  assert.deepEqual(computeBadges(entries), { A: ['most_boxes'], B: ['fastest', 'most_text'] })
+})
+
+test('computeBadges gives ties to every tied parser', () => {
+  const entries = [done('A', result(1.0, lines(5), 100)), done('B', result(1.0, lines(5), 100))]
+  assert.deepEqual(computeBadges(entries), {
+    A: ['fastest', 'most_boxes', 'most_text'],
+    B: ['fastest', 'most_boxes', 'most_text'],
+  })
+})
+
+test('computeBadges gives nothing with fewer than two successes', () => {
+  const entries: CompareEntry[] = [done('A', result(1.0, lines(5), 100)), { parserId: 'B', status: 'failed' }]
+  assert.deepEqual(computeBadges(entries), {})
+})
+
+test('computeBadges gives no most_boxes badge when the max is 0', () => {
+  const entries = [done('A', result(1.0, [], 100)), done('B', result(2.0, [], 50))]
+  assert.deepEqual(computeBadges(entries), { A: ['fastest', 'most_text'] })
+})
+
+test('computeBadges counts boxes at each parser\'s own finest level', () => {
+  // A: 4 blocks + 6 lines → finest is line (6). B: 8 blocks only → 8. B wins.
+  const entries = [
+    done('A', result(1.0, [...blocks(4), ...lines(6)], 10)),
+    done('B', result(2.0, blocks(8), 20)),
+  ]
+  assert.deepEqual(computeBadges(entries), { A: ['fastest'], B: ['most_boxes', 'most_text'] })
+})

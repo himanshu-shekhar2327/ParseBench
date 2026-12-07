@@ -1,0 +1,121 @@
+// Types and calls for the ParseBench FastAPI backend.
+
+export const API = 'http://127.0.0.1:8000'
+
+export type BoxKind = 'title' | 'text' | 'table' | 'figure' | 'list' | 'header_footer' | 'other'
+export type BoxLevel = 'block' | 'line' | 'word'
+
+/** A bounding box in page fractions (0..1), origin top-left. */
+export type Box = {
+  page: number
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  kind: BoxKind
+  level: BoxLevel
+  text: string
+}
+
+export type ParseResult = {
+  status: string
+  parser_id: string
+  parser_name: string
+  filename: string
+  format: string
+  input_bytes: number
+  latency_seconds: number
+  output_bytes: number
+  output_characters: number
+  output_markdown: string
+  error?: string
+  boxes: Box[]
+  box_levels: BoxLevel[]
+  boxes_note: string | null
+  table_count: number | null
+  cold_start: boolean
+}
+
+export type PageImage = {
+  page: number
+  width_px: number
+  height_px: number
+  /** JPEG data URL */
+  image: string
+}
+
+export type PagesResult = {
+  page_count: number
+  rendered_pages: number
+  pages: PageImage[]
+  note: string | null
+}
+
+export type BenchmarkMetric = {
+  parser_id: string
+  parser_name: string
+  execution: string
+  sample_size: number
+  successful_runs: number
+  failed_runs: number
+  unsupported_runs: number
+  failure_rate_percent: number | null
+  median_latency_seconds: number | null
+  p95_latency_seconds: number | null
+  field_accuracy_percent: number | null
+  field_correct: number | null
+  field_total: number | null
+  structure_accuracy_percent: number | null
+  structure_correct: number | null
+  structure_total: number | null
+  cost_per_1000_pages_usd: number | null
+  runs_locally: boolean
+  notes: string[]
+}
+
+export type BenchmarkSummary = {
+  source: string
+  metrics: BenchmarkMetric[]
+  methodology: {
+    failure_rate: string
+    accuracy: string
+    cost: string
+  }
+}
+
+/** Same list as backend/pages.py PAGEABLE_EXTENSIONS. */
+const PAGEABLE_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp']
+
+export function isPageable(filename: string): boolean {
+  const dot = filename.lastIndexOf('.')
+  return dot >= 0 && PAGEABLE_EXTENSIONS.includes(filename.slice(dot).toLowerCase())
+}
+
+async function postFile<T>(path: string, file: File): Promise<T> {
+  const body = new FormData()
+  body.append('file', file)
+
+  const response = await fetch(`${API}${path}`, { method: 'POST', body })
+
+  let data: unknown = null
+  try {
+    data = await response.json()
+  } catch {
+    // Non-JSON error bodies fall through to the generic message below.
+  }
+
+  if (!response.ok) {
+    const detail = (data as { detail?: unknown } | null)?.detail
+    throw new Error(typeof detail === 'string' ? detail : `Request failed (HTTP ${response.status})`)
+  }
+
+  return data as T
+}
+
+export function parseFile(parserId: string, file: File): Promise<ParseResult> {
+  return postFile<ParseResult>(`/api/parse/${parserId}`, file)
+}
+
+export function fetchPages(file: File): Promise<PagesResult> {
+  return postFile<PagesResult>('/api/pages', file)
+}
