@@ -8,7 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from backend import history, parser_runs
+from backend import history, library_api, parser_runs
 from backend.benchmark_metrics import get_benchmark_summary
 from backend.boxes import levels_of
 from backend.pages import PAGEABLE_EXTENSIONS, UNSUPPORTED_MESSAGE, UnsupportedPagesFormat, render_pages
@@ -31,6 +31,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
+app.include_router(library_api.router)
 
 
 MAX_FILE_BYTES = 20 * 1024 * 1024

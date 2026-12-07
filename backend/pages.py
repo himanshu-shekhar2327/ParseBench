@@ -65,6 +65,39 @@ def _render_image(path: Path, long_side_px: int, jpeg_quality: int):
     return 1, [_page_entry(1, image, jpeg_quality)]
 
 
+def render_thumbnail(path: Path, long_side_px: int = 320, jpeg_quality: int = 80) -> bytes:
+    """A JPEG of page 1, at most ``long_side_px`` on its long side."""
+    path = Path(path)
+    extension = path.suffix.lower()
+    if extension not in PAGEABLE_EXTENSIONS:
+        raise UnsupportedPagesFormat(UNSUPPORTED_MESSAGE)
+
+    if extension == ".pdf":
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(str(path))
+        try:
+            page = pdf[0]
+            try:
+                width, height = page.get_size()
+                # Render a little larger, then shrink to an exact long side.
+                image = page.render(scale=1.25 * long_side_px / max(width, height)).to_pil()
+            finally:
+                page.close()
+        finally:
+            pdf.close()
+    else:
+        with Image.open(path) as source:
+            source.seek(0)
+            image = source.convert("RGB")
+
+    image = image.convert("RGB")
+    image.thumbnail((long_side_px, long_side_px))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=jpeg_quality)
+    return buffer.getvalue()
+
+
 def render_pages(
     path: Path,
     max_pages: int = 30,
