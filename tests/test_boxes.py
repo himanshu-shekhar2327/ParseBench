@@ -6,12 +6,16 @@ import unittest
 from types import SimpleNamespace as ns
 
 from backend.boxes import (
+    azure_table_count,
+    boxes_from_azure,
     boxes_from_docling,
     boxes_from_liteparse,
+    boxes_from_llamaparse,
     count_markdown_tables,
     docling_table_count,
     levels_of,
     liteparse_table_count,
+    llamaparse_table_count,
     make_box,
 )
 
@@ -215,6 +219,129 @@ class DoclingTests(unittest.TestCase):
         ], dl_pages())
         boxes = boxes_from_docling(doc)
         self.assertEqual([b["page"] for b in boxes], [1, 2])
+
+
+def llp_bbox(x, y, w, h):
+    return ns(x=x, y=y, w=w, h=h)
+
+
+def llp_item(type_, bbox, value=None, md=None):
+    return ns(type=type_, value=value, md=md, bbox=bbox)
+
+
+def llamaparse_fixture():
+    return ns(items=ns(pages=[
+        ns(page_number=1, page_width=612, page_height=792, items=[
+            llp_item("heading", [llp_bbox(61.2, 79.2, 244.8, 79.2)], value="INVOICE", md="# INVOICE"),
+        ]),
+        ns(page_number=2, page_width=842, page_height=595, items=[
+            llp_item("table", [llp_bbox(84.2, 59.5, 421, 59.5), llp_bbox(84.2, 178.5, 421, 59.5)], md="|a|"),
+        ]),
+    ]))
+
+
+class LlamaParseTests(unittest.TestCase):
+    def test_items_to_blocks_per_page_size(self):
+        boxes = boxes_from_llamaparse(llamaparse_fixture())
+        title = find(boxes, page=1)
+        self.assertEqual(len(title), 1)
+        self.assertEqual((title[0]["kind"], title[0]["level"], title[0]["text"], coords(title[0])),
+                         ("title", "block", "INVOICE", (0.1, 0.1, 0.5, 0.2)))
+        tables = find(boxes, page=2)
+        self.assertEqual([b["kind"] for b in tables], ["table", "table"])
+        self.assertEqual(coords(tables[0]), (0.1, 0.1, 0.6, 0.2))
+        self.assertEqual(tables[0]["text"], "|a|")
+
+    def test_type_mapping(self):
+        types = ["heading", "text", "table", "image", "list", "header", "footer", "code", "link"]
+        page = ns(page_number=1, page_width=612, page_height=792,
+                  items=[llp_item(t, [llp_bbox(10, 10, 100, 20)]) for t in types])
+        boxes = boxes_from_llamaparse(ns(items=ns(pages=[page])))
+        self.assertEqual([b["kind"] for b in boxes], [
+            "title", "text", "table", "figure", "list", "header_footer", "header_footer", "other", "other"])
+        self.assertTrue(all(b["text"] == "" for b in boxes))
+
+    def test_failed_pages_and_missing_bbox_skipped(self):
+        failed = ns(page_number=1, error="parse failed")
+        no_bbox = ns(page_number=2, page_width=612, page_height=792, items=[llp_item("text", None, value="x")])
+        self.assertEqual(boxes_from_llamaparse(ns(items=ns(pages=[failed, no_bbox]))), [])
+        self.assertEqual(boxes_from_llamaparse(ns(items=None)), [])
+
+    def test_table_count_items_then_markdown_fallback(self):
+        self.assertEqual(llamaparse_table_count(llamaparse_fixture(), ""), 1)
+        md = "| a | b |\n|---|---|\n| 1 | 2 |"
+        self.assertEqual(llamaparse_table_count(ns(items=None), md), 1)
+
+
+def az_region(page, polygon):
+    return ns(page_number=page, polygon=polygon)
+
+
+LINE_POLY = [0.85, 1.1, 4.25, 1.1, 4.25, 2.2, 0.85, 2.2]
+WORD_POLY = [0.85, 1.1, 2.55, 1.1, 2.55, 1.65, 0.85, 1.65]
+
+
+def azure_fixture():
+    return ns(
+        pages=[ns(page_number=1, width=8.5, height=11, unit="inch",
+                  lines=[ns(content="INVOICE", polygon=LINE_POLY)],
+                  words=[ns(content="INVOICE", polygon=WORD_POLY)])],
+        paragraphs=[
+            ns(role="title", content="INVOICE", bounding_regions=[az_region(1, LINE_POLY)]),
+            ns(role=None, content="Bill to", bounding_regions=[az_region(1, [0.85, 3, 3, 3, 3, 3.5, 0.85, 3.5])]),
+            ns(role="pageFooter", content="1", bounding_regions=[az_region(1, [4, 10, 4.5, 10, 4.5, 10.5, 4, 10.5])]),
+        ],
+        tables=None,
+        figures=None,
+    )
+
+
+class AzureTests(unittest.TestCase):
+    def test_paragraph_roles_lines_words(self):
+        boxes = boxes_from_azure(azure_fixture())
+        blocks = find(boxes, level="block")
+        self.assertEqual([b["kind"] for b in blocks], ["title", "text", "header_footer"])
+        self.assertEqual((blocks[0]["text"], coords(blocks[0])), ("INVOICE", (0.1, 0.1, 0.5, 0.2)))
+        line = find(boxes, level="line")[0]
+        self.assertEqual((line["kind"], coords(line)), ("text", (0.1, 0.1, 0.5, 0.2)))
+        word = find(boxes, level="word")[0]
+        self.assertEqual((word["kind"], coords(word)), ("text", (0.1, 0.1, 0.3, 0.15)))
+
+    def test_role_mapping(self):
+        roles = ["title", "sectionHeading", "pageHeader", "pageFooter", "pageNumber", "footnote", None]
+        result = ns(pages=[ns(page_number=1, width=8.5, height=11, unit="inch", lines=[], words=[])],
+                    paragraphs=[ns(role=r, content="x", bounding_regions=[az_region(1, LINE_POLY)]) for r in roles],
+                    tables=None, figures=None)
+        self.assertEqual([b["kind"] for b in boxes_from_azure(result)], [
+            "title", "title", "header_footer", "header_footer", "header_footer", "other", "text"])
+
+    def test_pixel_unit_image_page(self):
+        result = ns(pages=[ns(page_number=1, width=1000, height=2000, unit="pixel",
+                              lines=[ns(content="Total", polygon=[100, 200, 500, 200, 500, 400, 100, 400])],
+                              words=None)],
+                    paragraphs=None, tables=None, figures=None)
+        boxes = boxes_from_azure(result)
+        self.assertEqual(len(boxes), 1)
+        self.assertEqual(coords(boxes[0]), (0.1, 0.1, 0.5, 0.2))
+
+    def test_tables_and_figures(self):
+        result = azure_fixture()
+        result.paragraphs = None
+        result.tables = [ns(row_count=3, column_count=2, bounding_regions=[az_region(1, LINE_POLY)])]
+        result.figures = [
+            ns(caption=ns(content="Figure 1: logo"), bounding_regions=[az_region(1, WORD_POLY)]),
+            ns(caption=None, bounding_regions=[az_region(1, WORD_POLY)]),
+        ]
+        blocks = find(boxes_from_azure(result), level="block")
+        self.assertEqual([(b["kind"], b["text"]) for b in blocks],
+                         [("table", "Table 3×2"), ("figure", "Figure 1: logo"), ("figure", "")])
+        self.assertEqual(azure_table_count(result), 1)
+        self.assertEqual(azure_table_count(azure_fixture()), 0)
+
+    def test_region_on_unknown_page_skipped(self):
+        result = azure_fixture()
+        result.paragraphs = [ns(role=None, content="x", bounding_regions=[az_region(5, LINE_POLY)])]
+        self.assertEqual(find(boxes_from_azure(result), level="block"), [])
 
 
 if __name__ == "__main__":

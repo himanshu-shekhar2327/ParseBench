@@ -248,3 +248,133 @@ def boxes_from_docling(document: Any) -> list[dict]:
 
 def docling_table_count(document: Any) -> int:
     return len(getattr(document, "tables", None) or [])
+
+
+# --- LlamaParse ------------------------------------------------------------
+
+_LLAMAPARSE_KINDS = {
+    "heading": "title",
+    "text": "text",
+    "table": "table",
+    "image": "figure",
+    "list": "list",
+    "header": "header_footer",
+    "footer": "header_footer",
+    "code": "other",
+    "link": "other",
+}
+
+
+def _llamaparse_pages(result: Any) -> list:
+    items_root = getattr(result, "items", None)
+    return list(getattr(items_root, "pages", None) or []) if items_root is not None else []
+
+
+def boxes_from_llamaparse(result: Any) -> list[dict]:
+    """Block boxes from LlamaParse's expanded items (one box per bbox entry)."""
+    boxes: list[dict] = []
+
+    for page in _llamaparse_pages(result):
+        items = getattr(page, "items", None)
+        if not items:  # failed pages carry no items
+            continue
+        number = getattr(page, "page_number", 1)
+        width, height = getattr(page, "page_width", 0), getattr(page, "page_height", 0)
+
+        for item in items:
+            kind = _LLAMAPARSE_KINDS.get(getattr(item, "type", None), "other")
+            text = getattr(item, "value", None) or getattr(item, "md", None) or ""
+            if not isinstance(text, str):
+                text = str(text)
+            for bb in getattr(item, "bbox", None) or []:
+                x, y = getattr(bb, "x", None), getattr(bb, "y", None)
+                w, h = getattr(bb, "w", None), getattr(bb, "h", None)
+                if None in (x, y, w, h):
+                    continue
+                _append(boxes, make_box(number, x, y, x + w, y + h, width, height,
+                                        kind, "block", text))
+
+    return boxes
+
+
+def llamaparse_table_count(result: Any, markdown: str) -> int:
+    """Table items when LlamaParse returned items, else tables in the Markdown."""
+    pages_with_items = [
+        page for page in _llamaparse_pages(result) if getattr(page, "items", None)
+    ]
+    if pages_with_items:
+        return sum(
+            1
+            for page in pages_with_items
+            for item in page.items
+            if getattr(item, "type", None) == "table"
+        )
+    return count_markdown_tables(markdown)
+
+
+# --- Azure Document Intelligence -------------------------------------------
+
+_AZURE_ROLES = {
+    "title": "title",
+    "sectionHeading": "title",
+    "pageHeader": "header_footer",
+    "pageFooter": "header_footer",
+    "pageNumber": "header_footer",
+    "footnote": "other",
+}
+
+
+def _polygon_box(page_number, polygon, page_sizes, kind, level, text):
+    size = page_sizes.get(page_number)
+    if size is None or not polygon or len(polygon) < 4:
+        return None
+    xs, ys = polygon[0::2], polygon[1::2]
+    return make_box(page_number, min(xs), min(ys), max(xs), max(ys),
+                    size[0], size[1], kind, level, text)
+
+
+def _region_boxes(boxes, element, page_sizes, kind, text):
+    for region in getattr(element, "bounding_regions", None) or []:
+        _append(boxes, _polygon_box(getattr(region, "page_number", None),
+                                    getattr(region, "polygon", None),
+                                    page_sizes, kind, "block", text))
+
+
+def boxes_from_azure(result: Any) -> list[dict]:
+    """Paragraphs, tables and figures (block), lines and words from an Azure
+    AnalyzeResult. Polygons use the page's own unit (inch or pixel), so each
+    page is normalised by its own width and height."""
+    boxes: list[dict] = []
+    pages = getattr(result, "pages", None) or []
+    page_sizes = {
+        getattr(page, "page_number", None): (getattr(page, "width", 0), getattr(page, "height", 0))
+        for page in pages
+    }
+
+    for paragraph in getattr(result, "paragraphs", None) or []:
+        role = getattr(paragraph, "role", None)
+        _region_boxes(boxes, paragraph, page_sizes, _AZURE_ROLES.get(role, "text") if role else "text",
+                      getattr(paragraph, "content", ""))
+
+    for table in getattr(result, "tables", None) or []:
+        label = f"Table {getattr(table, 'row_count', '?')}×{getattr(table, 'column_count', '?')}"
+        _region_boxes(boxes, table, page_sizes, "table", label)
+
+    for figure in getattr(result, "figures", None) or []:
+        caption = getattr(figure, "caption", None)
+        _region_boxes(boxes, figure, page_sizes, "figure", getattr(caption, "content", None) or "")
+
+    for page in pages:
+        number = getattr(page, "page_number", None)
+        for line in getattr(page, "lines", None) or []:
+            _append(boxes, _polygon_box(number, getattr(line, "polygon", None), page_sizes,
+                                        "text", "line", getattr(line, "content", "")))
+        for word in getattr(page, "words", None) or []:
+            _append(boxes, _polygon_box(number, getattr(word, "polygon", None), page_sizes,
+                                        "text", "word", getattr(word, "content", "")))
+
+    return boxes
+
+
+def azure_table_count(result: Any) -> int:
+    return len(getattr(result, "tables", None) or [])

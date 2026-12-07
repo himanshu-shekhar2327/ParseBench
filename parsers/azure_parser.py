@@ -2,11 +2,17 @@ import os
 from pathlib import Path
 
 from azure.ai.documentintelligence import DocumentIntelligenceClient
+from azure.ai.documentintelligence.models import AnalyzeResult, DocumentContentFormat
 from azure.core.credentials import AzureKeyCredential
 
 
-def parse_document(file_path: str | Path) -> str:
-    """Extract document content as Markdown using Azure Document Intelligence."""
+def analyze_layout(file_path: str | Path) -> AnalyzeResult:
+    """Run Azure's prebuilt-layout model once, with Markdown output.
+
+    The single result carries both the Markdown (``result.content``, tables
+    included) and the layout (pages, lines, words, paragraphs, tables and
+    figures with their bounding polygons), so no second paid call is needed.
+    """
     endpoint = os.getenv("AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT")
     key = os.getenv("AZURE_DOCUMENT_INTELLIGENCE_KEY")
 
@@ -30,25 +36,12 @@ def parse_document(file_path: str | Path) -> str:
             "prebuilt-layout",
             body=document,
             content_type="application/octet-stream",
+            output_content_format=DocumentContentFormat.MARKDOWN,
         )
 
-    result = poller.result()
+    return poller.result()
 
-    # Preserve Azure's extracted text and table structure where available.
-    if result.tables:
-        from azure.ai.documentintelligence.models import DocumentContentFormat
 
-        markdown_client = DocumentIntelligenceClient(
-            endpoint=endpoint,
-            credential=AzureKeyCredential(key),
-        )
-        with path.open("rb") as document:
-            markdown_poller = markdown_client.begin_analyze_document(
-                "prebuilt-layout",
-                body=document,
-                content_type="application/octet-stream",
-                output_content_format=DocumentContentFormat.MARKDOWN,
-            )
-        result = markdown_poller.result()
-
-    return result.content or ""
+def parse_document(file_path: str | Path) -> str:
+    """Extract document content as Markdown using Azure Document Intelligence."""
+    return analyze_layout(file_path).content or ""
