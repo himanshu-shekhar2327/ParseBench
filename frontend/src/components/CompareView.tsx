@@ -3,7 +3,7 @@ import { Check, Cloud, Columns2, Cpu, Play, UploadCloud } from 'lucide-react'
 
 import ComparisonResults from './ComparisonResults'
 import FileDrop from './FileDrop'
-import { fetchPages, isPageable, parseFile, type PagesResult } from '../lib/api'
+import { fetchPages, isPageable, parseFile, savedRunIdOf, type PagesResult } from '../lib/api'
 import type { CompareEntry } from '../lib/boxes'
 import { runCompare } from '../lib/compare'
 import { PARSERS, type ParserId } from '../lib/parsers'
@@ -78,7 +78,7 @@ export default function CompareView({ file, onSelectFile, onClearFile, selected,
             update.status === 'done'
               ? { parserId, status: 'done', result: update.value }
               : update.status === 'failed'
-                ? { parserId, status: 'failed', error: update.error }
+                ? { parserId, status: 'failed', error: update.error, runId: savedRunIdOf(update.cause) }
                 : { parserId, status: 'running' },
         }))
       },

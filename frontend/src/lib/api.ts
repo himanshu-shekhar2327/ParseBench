@@ -107,6 +107,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The saved run of a failed parse: its id when it was saved, null when the
+ * backend tried to save it and could not (a 502/504 without run_id), and
+ * undefined when no run was due (a rejected request or an unreachable API).
+ */
+export function savedRunIdOf(error: unknown): number | null | undefined {
+  if (!(error instanceof ApiError)) return undefined
+  if (error.runId !== null) return error.runId
+  return error.status === 502 || error.status === 504 ? null : undefined
+}
+
 /** Parse a JSON response, or throw ApiError with the backend's `detail`. */
 export async function readJson<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T

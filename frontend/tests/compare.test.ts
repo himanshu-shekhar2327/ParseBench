@@ -48,7 +48,11 @@ test('a failing task does not stop the others', async () => {
   await runCompare(TASKS, h.run, h.onUpdate) // must not reject
 
   const final = Object.fromEntries(h.updates.filter(([, u]) => u.status !== 'running'))
-  assert.deepEqual(final.L1, { status: 'failed', error: 'boom' })
+  const l1 = final.L1
+  assert.ok(l1.status === 'failed')
+  assert.equal(l1.error, 'boom')
+  // The thrown error travels with the update, so callers can read e.g. the saved run id.
+  assert.ok(l1.cause instanceof Error && l1.cause.message === 'boom')
   assert.deepEqual(final.L2, { status: 'done', value: 'L2' })
   assert.deepEqual(final.C1, { status: 'done', value: 'C1' })
   assert.deepEqual(final.C2, { status: 'done', value: 'C2' })

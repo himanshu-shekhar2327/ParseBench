@@ -8,7 +8,7 @@ export type RunTask = { id: string; execution: 'local' | 'cloud' }
 export type RunUpdate<T> =
   | { status: 'running' }
   | { status: 'done'; value: T }
-  | { status: 'failed'; error: string }
+  | { status: 'failed'; error: string; cause: unknown }
 
 /**
  * Run every task and report progress through onUpdate. Resolves when all
@@ -31,7 +31,7 @@ export async function runCompare<T>(
     try {
       emit(id, { status: 'done', value: await run(id) })
     } catch (error) {
-      emit(id, { status: 'failed', error: error instanceof Error ? error.message : String(error) })
+      emit(id, { status: 'failed', error: error instanceof Error ? error.message : String(error), cause: error })
     }
   }
 

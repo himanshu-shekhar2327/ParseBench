@@ -6,6 +6,7 @@ import {
 
 import BoxViewer from './BoxViewer'
 import type { PagesResult, ParseResult } from '../lib/api'
+import { entryRunId } from '../lib/library'
 import {
   BADGE_LABELS,
   LEVEL_ORDER,
@@ -101,7 +102,8 @@ function ParserCard({
   onOpenRun?: (runId: number) => void
 }) {
   const result = entry.result
-  const runId = result?.run_id
+  // number: saved; null: the save failed; undefined: nothing to say (running, or a live run's rejection).
+  const runId = entryRunId(entry)
 
   return (
     <article className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -145,6 +147,9 @@ function ParserCard({
           <button onClick={() => onOpenRun(runId)} className="inline-flex items-center gap-1.5 self-start text-[11px] font-semibold text-indigo-600 hover:text-indigo-800">
             <Check size={12} /> Saved · View run <ExternalLink size={11} />
           </button>
+        )}
+        {runId === null && (
+          <p className="text-[11px] font-medium text-amber-700">Not saved (history store error, see backend log)</p>
         )}
 
         {entry.status === 'failed' && (

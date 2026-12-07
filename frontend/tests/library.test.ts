@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   annotatedQuery,
   compareSelectionProblem,
+  entryRunId,
   formatMatrix,
   formatRunTime,
   latestRunPerParser,
@@ -13,6 +14,7 @@ import {
   type SavedRun,
 } from '../src/lib/library.ts'
 import { defaultCompareSelection } from '../src/lib/parsers.ts'
+import type { CompareEntry } from '../src/lib/boxes.ts'
 
 function run(id: number, overrides: Partial<RunSummary> = {}): RunSummary {
   return {
@@ -104,4 +106,15 @@ test('annotatedQuery orders keys and kinds', () => {
     'format=zip&style=black&level=word&hide=title,other',
   )
   assert.equal(annotatedQuery({ format: 'pdf', style: 'kind', level: null, hidden: [] }), 'format=pdf&style=kind')
+})
+
+test('entryRunId covers done and failed entries', () => {
+  const done = (runId: number | null | undefined) =>
+    ({ parserId: 'liteparse', status: 'done', result: { run_id: runId } }) as unknown as CompareEntry
+  assert.equal(entryRunId(done(3)), 3)
+  assert.equal(entryRunId(done(null)), null)
+  assert.equal(entryRunId({ parserId: 'azure', status: 'failed', error: 'x', runId: 5 }), 5)
+  assert.equal(entryRunId({ parserId: 'azure', status: 'failed', error: 'x', runId: null }), null)
+  assert.equal(entryRunId({ parserId: 'azure', status: 'failed', error: 'x' }), undefined)
+  assert.equal(entryRunId({ parserId: 'azure', status: 'running' }), undefined)
 })

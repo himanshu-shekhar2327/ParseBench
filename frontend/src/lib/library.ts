@@ -154,7 +154,14 @@ export function formatMatrix(
 export function toCompareEntry(run: SavedRun, label: string): CompareEntry {
   const base = { key: `run-${run.id}`, parserId: run.parser_id, label }
   if (run.status === 'success') return { ...base, status: 'done', result: run as unknown as ParseResult }
-  return { ...base, status: 'failed', error: run.error ?? 'This run failed.' }
+  return { ...base, status: 'failed', error: run.error ?? 'This run failed.', runId: run.id }
+}
+
+/** A card's saved run: its id, null when saving failed, undefined when there is nothing to say. */
+export function entryRunId(entry: CompareEntry): number | null | undefined {
+  if (entry.status === 'done') return entry.result?.run_id
+  if (entry.status === 'failed') return entry.runId
+  return undefined
 }
 
 export type AnnotatedOptions = {

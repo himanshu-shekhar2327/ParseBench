@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
-import { ApiError, parseFile, readJson } from '../src/lib/api.ts'
+import { ApiError, parseFile, readJson, savedRunIdOf } from '../src/lib/api.ts'
 import { getRun } from '../src/lib/libraryApi.ts'
 
 const realFetch = globalThis.fetch
@@ -38,4 +38,11 @@ test('getRun maps 404 to ApiError', async () => {
 
 test('readJson resolves 204 to undefined', async () => {
   assert.equal(await readJson(new Response(null, { status: 204 })), undefined)
+})
+
+test('savedRunIdOf tells saved, not saved and not attempted apart', () => {
+  assert.equal(savedRunIdOf(new ApiError('RuntimeError: boom', 502, 7)), 7)
+  assert.equal(savedRunIdOf(new ApiError('Timed out', 504, null)), null) // a save was due but failed
+  assert.equal(savedRunIdOf(new ApiError('Unsupported format', 415, null)), undefined) // rejected, never saved
+  assert.equal(savedRunIdOf(new TypeError('Failed to fetch')), undefined)
 })

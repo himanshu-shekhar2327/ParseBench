@@ -14,7 +14,7 @@ import FileDrop from './components/FileDrop'
 import ParsersView from './components/ParsersView'
 import RunsHistoryView from './components/RunsHistoryView'
 import {
-  API, ApiError, fetchPages, isPageable, parseFile,
+  API, ApiError, fetchPages, isPageable, parseFile, savedRunIdOf,
   type BenchmarkSummary, type PagesResult, type ParseResult,
 } from './lib/api'
 import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel } from './lib/boxes'
@@ -146,8 +146,9 @@ export default function App() {
   const [pages, setPages] = useState<{ file: File; result: PagesResult } | null>(null)
   const [pagesLoading, setPagesLoading] = useState(false)
   const [pagesError, setPagesError] = useState('')
-  // The saved run a failed Benchmark parse was recorded as, if any.
-  const [errorRunId, setErrorRunId] = useState<number | null>(null)
+  // A failed Benchmark parse's saved run: its id, null when saving it failed,
+  // undefined when no run was due (see savedRunIdOf).
+  const [errorRunId, setErrorRunId] = useState<number | null | undefined>(undefined)
   const [openRunId, setOpenRunId] = useState<number | null>(null)
 
   function selectFile(next: File | undefined) {
@@ -155,7 +156,7 @@ export default function App() {
     setFile(next)
     setResult(null)
     setError('')
-    setErrorRunId(null)
+    setErrorRunId(undefined)
     setPages(null)
     setPagesError('')
   }
@@ -164,7 +165,7 @@ export default function App() {
     setFile(null)
     setResult(null)
     setError('')
-    setErrorRunId(null)
+    setErrorRunId(undefined)
     setPages(null)
     setPagesError('')
   }
@@ -210,7 +211,7 @@ export default function App() {
 
     setLoading(true)
     setError('')
-    setErrorRunId(null)
+    setErrorRunId(undefined)
     setResult(null)
 
     try {
@@ -220,7 +221,7 @@ export default function App() {
       if (e instanceof ApiError) {
         // The backend answered, so it is running; a saved failed run can be opened.
         setError(e.message)
-        setErrorRunId(e.runId)
+        setErrorRunId(savedRunIdOf(e))
       } else {
         setError(
           e instanceof Error
@@ -546,11 +547,14 @@ export default function App() {
                   <X size={18} className="mt-0.5 shrink-0" />
                   <div className="flex-1">
                     {error}
-                    {errorRunId != null && (
+                    {typeof errorRunId === 'number' && (
                       <button onClick={() => openRun(errorRunId)} className="mt-1.5 block text-xs font-semibold text-red-800 underline underline-offset-2">Saved to history · View</button>
                     )}
+                    {errorRunId === null && (
+                      <span className="mt-1.5 block text-xs font-medium text-amber-800">Not saved (history store error, see backend log)</span>
+                    )}
                   </div>
-                  <button aria-label="Dismiss error" onClick={() => { setError(''); setErrorRunId(null) }}><X size={15} /></button>
+                  <button aria-label="Dismiss error" onClick={() => { setError(''); setErrorRunId(undefined) }}><X size={15} /></button>
                 </div>
               )}
 
@@ -717,7 +721,7 @@ export default function App() {
                 setParser(parserId)
                 setResult(null)
                 setError('')
-                setErrorRunId(null)
+                setErrorRunId(undefined)
                 setActiveNav('Benchmark')
               }}
             />

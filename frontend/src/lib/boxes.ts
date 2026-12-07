@@ -102,6 +102,8 @@ export type CompareEntry = {
   status: 'queued' | 'running' | 'done' | 'failed'
   result?: ParseResult
   error?: string
+  /** A failed run's saved id; null when saving it failed (see savedRunIdOf). */
+  runId?: number | null
 }
 
 /**
