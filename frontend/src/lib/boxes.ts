@@ -94,6 +94,10 @@ export const BADGE_LABELS: Record<Badge, string> = {
 }
 
 export type CompareEntry = {
+  /** Card identity; defaults to parserId. Saved comparisons use `run-<id>`. */
+  key?: string
+  /** Shown under the parser name, e.g. when the run was made. */
+  label?: string
   parserId: string
   status: 'queued' | 'running' | 'done' | 'failed'
   result?: ParseResult
@@ -117,7 +121,7 @@ export function computeBadges(entries: readonly CompareEntry[]): Record<string, 
     const target = best === 'min' ? Math.min(...scores) : Math.max(...scores)
     if (best === 'max' && target <= 0) return
     finished.forEach((entry, index) => {
-      if (scores[index] === target) (badges[entry.parserId] ??= []).push(badge)
+      if (scores[index] === target) (badges[entry.key ?? entry.parserId] ??= []).push(badge)
     })
   }
 

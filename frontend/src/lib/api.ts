@@ -34,6 +34,9 @@ export type ParseResult = {
   boxes_note: string | null
   table_count: number | null
   cold_start: boolean
+  /** Set when the run was saved to history; null when saving failed. */
+  run_id?: number | null
+  document_id?: string | null
 }
 
 export type PageImage = {
@@ -91,11 +94,22 @@ export function isPageable(filename: string): boolean {
   return dot >= 0 && PAGEABLE_EXTENSIONS.includes(filename.slice(dot).toLowerCase())
 }
 
-async function postFile<T>(path: string, file: File): Promise<T> {
-  const body = new FormData()
-  body.append('file', file)
+/** An API error with its HTTP status, and the saved run id for failed parses. */
+export class ApiError extends Error {
+  status: number
+  runId: number | null
 
-  const response = await fetch(`${API}${path}`, { method: 'POST', body })
+  constructor(message: string, status: number, runId: number | null = null) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.runId = runId
+  }
+}
+
+/** Parse a JSON response, or throw ApiError with the backend's `detail`. */
+export async function readJson<T>(response: Response): Promise<T> {
+  if (response.status === 204) return undefined as T
 
   let data: unknown = null
   try {
@@ -105,11 +119,19 @@ async function postFile<T>(path: string, file: File): Promise<T> {
   }
 
   if (!response.ok) {
-    const detail = (data as { detail?: unknown } | null)?.detail
-    throw new Error(typeof detail === 'string' ? detail : `Request failed (HTTP ${response.status})`)
+    const body = data as { detail?: unknown; run_id?: unknown } | null
+    const detail = body?.detail
+    const runId = typeof body?.run_id === 'number' ? body.run_id : null
+    throw new ApiError(typeof detail === 'string' ? detail : `Request failed (HTTP ${response.status})`, response.status, runId)
   }
 
   return data as T
+}
+
+async function postFile<T>(path: string, file: File): Promise<T> {
+  const body = new FormData()
+  body.append('file', file)
+  return readJson<T>(await fetch(`${API}${path}`, { method: 'POST', body }))
 }
 
 export function parseFile(parserId: string, file: File): Promise<ParseResult> {

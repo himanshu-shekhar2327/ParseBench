@@ -112,3 +112,14 @@ test('finestCountLabel names the level it counted', () => {
   assert.equal(finestCountLabel(result(1, blocks(1), 0)), '1 block')
   assert.equal(finestCountLabel(result(1, [], 0)), '0 boxes')
 })
+
+test('computeBadges keys by entry key', () => {
+  const entries: CompareEntry[] = [
+    { key: 'run-1', parserId: 'liteparse', status: 'done', result: result(2.0, lines(3), 100) },
+    { key: 'run-2', parserId: 'liteparse', status: 'done', result: result(1.0, lines(3), 100) },
+  ]
+  const badges = computeBadges(entries)
+  assert.deepEqual(badges['run-2'], ['fastest', 'most_boxes', 'most_text'])
+  assert.deepEqual(badges['run-1'], ['most_boxes', 'most_text'])
+  assert.equal(badges.liteparse, undefined)
+})

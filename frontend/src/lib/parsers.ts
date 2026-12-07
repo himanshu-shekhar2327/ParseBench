@@ -23,3 +23,8 @@ export const PARSERS: ParserInfo[] = [
   { id: 'llamaparse', name: 'LlamaParse', detail: 'Cloud-based parsing', color: '#c084fc', chartColor: '#9333ea', execution: 'cloud' },
   { id: 'azure', name: 'Azure DI', detail: 'OCR and extraction', color: '#fbbf24', chartColor: '#d97706', execution: 'cloud' },
 ]
+
+/** Compare starts with the free local parsers only; cloud ones use credits. */
+export function defaultCompareSelection(): Set<ParserId> {
+  return new Set(PARSERS.filter((parser) => parser.execution === 'local').map((parser) => parser.id))
+}
