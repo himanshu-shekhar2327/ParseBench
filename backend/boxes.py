@@ -93,6 +93,16 @@ def levels_of(boxes: Iterable[dict]) -> list[str]:
     return [level for level in LEVELS if level in present]
 
 
+def finest_level_count(boxes: list[dict]) -> tuple[str | None, int]:
+    """The most detailed level present (word > line > block) and how many
+    boxes are at it. Same rule as the frontend's finestCount."""
+    levels = levels_of(boxes)
+    if not levels:
+        return None, 0
+    finest = levels[-1]
+    return finest, sum(1 for box in boxes if box.get("level") == finest)
+
+
 def count_markdown_tables(markdown: str) -> int:
     """Count Markdown pipe tables (with a --- separator row) and HTML tables."""
     if not markdown:
