@@ -11,6 +11,7 @@ import BoxViewer from './components/BoxViewer'
 import CompareView from './components/CompareView'
 import DocumentsView from './components/DocumentsView'
 import FileDrop from './components/FileDrop'
+import ParsersView from './components/ParsersView'
 import RunsHistoryView from './components/RunsHistoryView'
 import {
   API, ApiError, fetchPages, isPageable, parseFile,
@@ -707,13 +708,23 @@ export default function App() {
             />
           ) : activeNav === 'Documents' ? (
             <DocumentsView onRun={(next) => openInBenchmark(next)} onCompare={openInCompare} onOpenRun={openRun} />
+          ) : activeNav === 'Parsers' ? (
+            <ParsersView
+              benchmark={benchmarkSummary}
+              onTry={(parserId) => {
+                setParser(parserId)
+                setResult(null)
+                setError('')
+                setErrorRunId(null)
+                setActiveNav('Benchmark')
+              }}
+            />
           ) : (
             <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm sm:p-12">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600"><Layers3 size={23} /></div>
               <h1 className="mt-5 text-2xl font-bold text-slate-900">{activeNav}</h1>
               <p className="mt-2 max-w-lg text-sm leading-6 text-slate-500">
-                {activeNav === 'Parsers' ? 'Available integrations: LiteParse, Docling, LlamaParse and Azure Document Intelligence. Select a parser from the Benchmark page to run it.' :
-                 activeNav === 'API reference' ? 'Explore the FastAPI endpoints and test parser requests in the interactive API documentation.' :
+                {activeNav === 'API reference' ? 'Explore the FastAPI endpoints and test parser requests in the interactive API documentation.' :
                  'Workspace settings will be added in a future iteration.'}
               </p>
               {activeNav === 'API reference' ? (

@@ -28,6 +28,7 @@ extracted content, and review available performance metrics.
 -   [Run the application](#run-the-application)
 -   [Use the application](#use-the-application)
 -   [Bounding boxes and compare mode](#bounding-boxes-and-compare-mode)
+-   [Runs history, documents and parsers](#runs-history-documents-and-parsers)
 -   [Run the tests](#run-the-tests)
 -   [Benchmark methodology and
     metrics](#benchmark-methodology-and-metrics)
@@ -276,6 +277,7 @@ configuration must allow the frontend origin you use.
 6.  Inspect the extracted output and reported processing metrics.
 7.  Use the historical benchmark section to review saved results where
     available.
+8.  Open **Runs history** or **Documents** to go back to any earlier run.
 
 Use documents you are authorized to process. Review extracted content
 before relying on it for business or financial decisions.
@@ -335,6 +337,73 @@ API endpoints used by these views:
 -   `POST /api/pages` renders a PDF's pages (or an image) to JPEG images
     for the viewer.
 
+## Runs history, documents and parsers
+
+Every parse you run from **Benchmark** or **Compare** is saved on this
+computer: successful, failed and timed-out runs alike, with the Markdown,
+bounding boxes, timing and a copy of the document. A request the backend
+rejects before parsing (unsupported format, empty or too-large file) is
+not saved. The same file uploaded twice is stored once.
+
+-   **Runs history** lists every run, newest first. Search by file name,
+    filter by parser or status, and sort by time, duration or boxes.
+    Tick 2–4 runs of the same document and click **Compare selected** to
+    see them side by side; nothing is re-run and no credits are spent.
+    **Export CSV** downloads the runs that match the current filters.
+    Open a run to see its metrics, output and boxes, copy or download the
+    Markdown, **Run again** (loads the document and parser on Benchmark),
+    **Open in Compare**, or delete it.
+-   **Documents** shows each document that has been run, with a page-one
+    thumbnail and the parsers that have run on it. Open a document to see
+    how each parser did on its latest successful run, every run of it,
+    and a saved comparison of the latest runs. Sample documents from
+    `documents/` that you have not run yet are listed underneath.
+    **Upload** loads a file into Benchmark; it joins the library once it
+    is run.
+-   **Parsers** shows whether each parser is ready (cloud parsers name
+    the missing environment variables, never their values), its box
+    levels, your run counts, its median time on warm runs and the batch
+    benchmark median. The format table shows which parser accepts which
+    file type and whether boxes are possible.
+
+### Where the data lives
+
+History is kept in `data/` at the repository root, which is git-ignored:
+
+-   `data/parsebench.db`: the runs (SQLite);
+-   `data/documents/`: one copy of each document you have run.
+
+To clear it, delete runs or documents in the app (a document goes when
+its last run is deleted), or stop the backend and delete the `data/`
+folder. Set `PARSEBENCH_DATA_DIR` to keep history somewhere else; a
+relative path is resolved from the repository root.
+
+For screenshots or demos, keep a separate history so your own runs stay
+out of it (`data-demo/` is git-ignored too):
+
+``` bash
+PARSEBENCH_DATA_DIR=data-demo .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+API endpoints used by these pages:
+
+-   `GET /api/runs`: saved runs, with `q`, `parser`, `status`, `document`,
+    `sort` (`created_at`, `latency`, `boxes`), `order`, `limit` and
+    `offset`.
+-   `GET /api/runs/export.csv`: the matching runs as CSV.
+-   `GET /api/runs/{id}` and `DELETE /api/runs/{id}`: one run with its
+    output and boxes.
+-   `GET /api/documents` (`q`, `format`), `GET /api/documents/{id}` and
+    `DELETE /api/documents/{id}`.
+-   `GET /api/documents/{id}/file`, `/pages` and `/thumbnail`: the stored
+    copy, its rendered pages and a page-one thumbnail.
+-   `GET /api/samples` and `GET /api/samples/file?path=`: the documents in
+    `documents/`.
+-   `GET /api/parsers`: readiness, box levels, supported formats and run
+    statistics per parser.
+-   `POST /api/parse/{parser_id}` also returns `run_id` and `document_id`;
+    a failed or timed-out parse returns `{"detail", "run_id"}`.
+
 ## Run the tests
 
 From the repository root, with `.venv` activated:
@@ -346,13 +415,14 @@ python -m unittest discover -s tests -t . -v
 From `frontend/`:
 
 ``` bash
-npm test          # box helpers, badges and compare scheduling
+npm test          # box helpers, badges, compare scheduling, history helpers
 npm run build     # type-check and build
 npm run lint
 ```
 
 The tests use fake parser responses, so they need no API keys and make
-no cloud calls.
+no cloud calls. The backend tests keep their history in a temporary
+folder, never in `data/`.
 
 ## Benchmark methodology and metrics
 
@@ -412,11 +482,17 @@ The main areas of the repository are expected to include:
 ``` text
 ParseBench/
 ├── backend/                 # FastAPI application and backend logic
+│   ├── main.py              #   parse endpoint, parser registry, run saving
+│   ├── history.py           #   SQLite run history and stored documents
+│   ├── library_api.py       #   runs, documents and samples endpoints
+│   └── samples.py           #   sample documents in documents/
 ├── frontend/                # React + TypeScript + Vite application
+├── documents/               # Sample documents for testing parsers (git-ignored)
+├── data/                    # Your run history and document copies (git-ignored)
 ├── parsers/                 # Parser-specific integration code, where applicable
 ├── results/                 # Saved benchmark CSV files
 ├── tests/                   # Backend unit tests (unittest)
-├── docs/superpowers/        # Design and implementation plan for boxes/compare
+├── docs/superpowers/        # Designs and implementation plans
 ├── requirements.txt         # Python dependencies
 ├── .env.example             # Safe template for environment variables
 ├── .gitignore
@@ -472,7 +548,8 @@ for the precise error.
 -   If a real key has been committed or exposed, revoke or rotate it;
     deleting it from the latest commit is not enough.
 -   Treat uploaded documents and extracted text as potentially
-    sensitive.
+    sensitive. Runs history keeps a copy of every document you run in
+    `data/documents/`; delete documents you should not keep.
 -   Check `git status` and staged files before committing:
 
 ``` bash
