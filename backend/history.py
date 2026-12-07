@@ -21,6 +21,7 @@ import os
 import shutil
 import sqlite3
 import statistics
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -151,24 +152,38 @@ def store_document(path: Path, filename: str, extension: str) -> str:
             digest.update(chunk)
     document_id = digest.hexdigest()
     stored = _stored_path(document_id, extension)
+    partial: Path | None = None
     if not stored.exists():
-        partial = stored.with_suffix(stored.suffix + ".part")
+        # Copy outside the lock (it can take a moment) to a name unique to this
+        # call: two saves of the same new document (Compare) must never share
+        # a temp file.
+        handle, name = tempfile.mkstemp(dir=stored.parent, prefix=f"{document_id}.", suffix=".part")
+        os.close(handle)
+        partial = Path(name)
         shutil.copyfile(path, partial)
-        partial.replace(stored)
 
-    now = _now()
-    with _write_lock, _connect() as db:
-        updated = db.execute(
-            "UPDATE documents SET filename = ?, last_run_at = ? WHERE id = ?",
-            (filename, now, document_id),
-        ).rowcount
-        if not updated:
-            db.execute(
-                "INSERT INTO documents (id, filename, extension, size_bytes, page_count, created_at, last_run_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (document_id, filename, extension, stored.stat().st_size,
-                 _page_count(stored, extension), now, now),
-            )
+    try:
+        now = _now()
+        with _write_lock:
+            # Checked again under the lock: another save may have stored it meanwhile.
+            if partial is not None and not stored.exists():
+                os.replace(partial, stored)
+                partial = None
+            with _connect() as db:
+                updated = db.execute(
+                    "UPDATE documents SET filename = ?, last_run_at = ? WHERE id = ?",
+                    (filename, now, document_id),
+                ).rowcount
+                if not updated:
+                    db.execute(
+                        "INSERT INTO documents (id, filename, extension, size_bytes, page_count, created_at, last_run_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (document_id, filename, extension, stored.stat().st_size,
+                         _page_count(stored, extension), now, now),
+                    )
+    finally:
+        if partial is not None:  # someone else stored it first, or the save failed
+            partial.unlink(missing_ok=True)
     return document_id
 
 

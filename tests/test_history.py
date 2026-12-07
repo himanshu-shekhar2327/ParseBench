@@ -166,6 +166,37 @@ class RunTests(HistoryTestCase):
         self.assertEqual(errors, [])
         self.assertEqual(history.list_runs(limit=200)[1], 40)
 
+    def test_concurrent_saves_of_a_new_document(self):
+        # Compare finishing two parsers at once on a document not stored yet:
+        # both saves must land, with one intact copy and no temp files left.
+        threads_per_trial = 4
+        for trial in range(5):
+            source = self.tmp / f"new{trial}.pdf"
+            source.write_bytes(os.urandom(2 * 1024 * 1024))
+            barrier = threading.Barrier(threads_per_trial)
+            errors, document_ids = [], []
+
+            def worker():
+                try:
+                    barrier.wait()
+                    document_id = history.store_document(source, source.name, ".pdf")
+                    document_ids.append(document_id)
+                    self.run_on(document_id, filename=source.name)
+                except Exception as exc:  # noqa: BLE001 - the test reports any failure
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker) for _ in range(threads_per_trial)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(errors, [], f"trial {trial}")
+            self.assertEqual(len(set(document_ids)), 1)
+            document = history.get_document(document_ids[0])
+            self.assertEqual((document["run_count"], document["size_bytes"]), (threads_per_trial, 2 * 1024 * 1024))
+            self.assertEqual(history.document_path(document_ids[0]).read_bytes(), source.read_bytes())
+        self.assertEqual(list((self.tmp / "data" / "documents").glob("*.part")), [])
+
 
 if __name__ == "__main__":
     unittest.main()
