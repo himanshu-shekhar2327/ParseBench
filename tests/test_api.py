@@ -1,0 +1,142 @@
+"""API behaviour of the parse and pages endpoints, with the real parsers
+replaced by fakes (no parser models, no API keys, no cloud calls)."""
+
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from backend import parser_runs
+from backend.main import app
+from tests.helpers import pdf_bytes
+
+PDF = pdf_bytes([(612, 792)])
+BLOCK = {"page": 1, "x0": 0.1, "y0": 0.1, "x1": 0.5, "y1": 0.2, "kind": "title", "level": "block", "text": "Hi"}
+LINE = {"page": 1, "x0": 0.1, "y0": 0.1, "x1": 0.5, "y1": 0.2, "kind": "text", "level": "line", "text": "Hi"}
+
+OLD_FIELDS = ("status", "parser_id", "parser_name", "filename", "format", "input_bytes",
+              "latency_seconds", "output_bytes", "output_characters", "output_markdown", "metrics_note")
+
+
+def fake_output(**overrides):
+    output = {"markdown": "# Hi", "boxes": [BLOCK, LINE], "table_count": 1,
+              "boxes_note": None, "cold_start": True}
+    output.update(overrides)
+    return lambda path: dict(output)
+
+
+class ParseEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+
+    def test_parse_keeps_old_fields_and_adds_box_fields(self):
+        with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, {"liteparse": fake_output()}):
+            r = self.client.post("/api/parse/liteparse", files={"file": ("a.pdf", PDF, "application/pdf")})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        for key in OLD_FIELDS:
+            self.assertIn(key, body)
+        self.assertEqual(body["output_markdown"], "# Hi")
+        self.assertEqual(body["boxes"], [BLOCK, LINE])
+        self.assertEqual(body["box_levels"], ["block", "line"])
+        self.assertEqual((body["table_count"], body["cold_start"], body["boxes_note"]), (1, True, None))
+
+    def test_docx_gets_empty_boxes_and_note(self):
+        with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, {"liteparse": fake_output()}):
+            r = self.client.post("/api/parse/liteparse",
+                                 files={"file": ("a.docx", b"PK fake docx", "application/octet-stream")})
+        body = r.json()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((body["boxes"], body["box_levels"]), ([], []))
+        self.assertEqual(body["boxes_note"], "Bounding boxes need a PDF or image.")
+        self.assertEqual(body["output_markdown"], "# Hi")
+
+    def test_parser_error_maps_to_502(self):
+        def broken(path):
+            raise RuntimeError("boom")
+        with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, {"docling": broken}):
+            r = self.client.post("/api/parse/docling", files={"file": ("a.pdf", PDF, "application/pdf")})
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual(r.json()["detail"], "RuntimeError: boom")
+
+
+class PagesEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+
+    def test_pdf_renders(self):
+        r = self.client.post("/api/pages", files={"file": ("a.pdf", PDF, "application/pdf")})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.json()["page_count"], len(r.json()["pages"])), (1, 1))
+
+    def test_office_format_rejected(self):
+        r = self.client.post("/api/pages", files={"file": ("a.xlsx", b"PK", "application/octet-stream")})
+        self.assertEqual((r.status_code, r.json()["detail"]), (415, "Bounding boxes need a PDF or image."))
+
+    def test_corrupt_pdf_is_422(self):
+        r = self.client.post("/api/pages", files={"file": ("a.pdf", b"not a pdf", "application/pdf")})
+        self.assertEqual(r.status_code, 422)
+        self.assertTrue(r.json()["detail"].startswith("Could not render this file:"))
+
+    def test_empty_file_is_400(self):
+        r = self.client.post("/api/pages", files={"file": ("a.pdf", b"", "application/pdf")})
+        self.assertEqual(r.status_code, 400)
+
+
+class RunParserLockTests(unittest.TestCase):
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
+        handle.write(PDF)
+        handle.close()
+        self.path = Path(handle.name)
+        self.addCleanup(self.path.unlink)
+
+    def test_local_parsers_never_overlap(self):
+        intervals = {}
+
+        def slow(name):
+            def run(path):
+                start = time.perf_counter()
+                time.sleep(0.2)
+                intervals[name] = (start, time.perf_counter())
+                return fake_output()(path)
+            return run
+
+        latencies = {}
+
+        def call(parser_id):
+            _, latencies[parser_id] = parser_runs.run_parser(parser_id, self.path)
+
+        fakes = {"liteparse": slow("liteparse"), "docling": slow("docling")}
+        with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, fakes):
+            threads = [threading.Thread(target=call, args=(p,)) for p in fakes]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+
+        (a_start, a_end), (b_start, b_end) = sorted(intervals.values())
+        self.assertGreaterEqual(b_start, a_end)
+        self.assertTrue(all(latency < 0.35 for latency in latencies.values()), latencies)
+
+    def test_cloud_parser_not_blocked_by_local_lock(self):
+        done = threading.Event()
+
+        def call():
+            parser_runs.run_parser("llamaparse", self.path)
+            done.set()
+
+        with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, {"llamaparse": fake_output(cold_start=False)}):
+            with parser_runs.LOCAL_PARSER_LOCK:
+                thread = threading.Thread(target=call)
+                thread.start()
+                self.assertTrue(done.wait(2), "cloud parser waited for the local-parser lock")
+            thread.join(2)
+
+
+if __name__ == "__main__":
+    unittest.main()

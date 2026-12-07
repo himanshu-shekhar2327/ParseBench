@@ -1,18 +1,22 @@
-import os
-import time
-from dotenv import load_dotenv
-import tempfile
 import subprocess
+import tempfile
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+
+from backend import parser_runs
 from backend.benchmark_metrics import get_benchmark_summary
+from backend.boxes import levels_of
+from backend.pages import PAGEABLE_EXTENSIONS, UNSUPPORTED_MESSAGE, UnsupportedPagesFormat, render_pages
+
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 app = FastAPI(
     title="Document Parser Benchmark API",
-    description="Upload documents and benchmark parser output and latency.",
-    version="0.2.0",
+    description="Upload documents and benchmark parser output, bounding boxes and latency.",
+    version="0.3.0",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -26,7 +30,6 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Authorization"],
 )
-
 
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -99,86 +102,47 @@ def list_parsers():
     return {"parsers": PARSERS}
 
 
-def parse_with_liteparse(file_path: Path) -> str:
-    """Use the same LiteParse CLI approach as the existing full benchmark."""
-    with tempfile.TemporaryDirectory(prefix="parser_output_") as temp_dir:
-        output_path = Path(temp_dir) / "parsed.md"
+async def save_upload(file: UploadFile, extension: str) -> tuple[Path, int]:
+    """Stream an upload to a temporary file with a hard size limit.
 
-        completed = subprocess.run(
-            [
-                "lit", "parse", str(file_path),
-                "--format", "markdown",
-                "-o", str(output_path),
-                "--quiet",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
+    Returns (path, size). The caller deletes the file. On any error the
+    partial file is deleted here and the error is re-raised.
+    """
+    total_bytes = 0
+    with tempfile.NamedTemporaryFile(
+        prefix="document_upload_",
+        suffix=extension,
+        delete=False,
+    ) as temp_file:
+        temp_path = Path(temp_file.name)
+        try:
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
 
-        if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "").strip()
-            raise RuntimeError(detail or f"LiteParse exited with code {completed.returncode}")
+                total_bytes += len(chunk)
+                if total_bytes > MAX_FILE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="File exceeds the 20 MB upload limit.",
+                    )
 
-        if not output_path.is_file():
-            raise RuntimeError("LiteParse completed without producing an output file.")
+                temp_file.write(chunk)
 
-        return output_path.read_text(encoding="utf-8")
+            if total_bytes == 0:
+                raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        except BaseException:
+            temp_file.close()
+            temp_path.unlink(missing_ok=True)
+            raise
 
-
-def parse_with_docling(file_path: Path) -> str:
-    from docling.document_converter import DocumentConverter
-
-    converter = DocumentConverter()
-    result = converter.convert(file_path)
-    return result.document.export_to_markdown()
-
-
-def parse_with_llamaparse(file_path: Path) -> str:
-    from llama_cloud import LlamaCloud
-
-    if not os.environ.get("LLAMA_CLOUD_API_KEY"):
-        raise RuntimeError("LlamaParse is not configured on the server.")
-
-    client = LlamaCloud()
-    uploaded = client.files.create(file=str(file_path), purpose="parse")
-
-    result = client.parsing.parse(
-        file_id=uploaded.id,
-        tier="fast",
-        version="latest",
-        expand=["markdown"],
-    )
-
-    markdown_result = result.markdown
-    pages = getattr(markdown_result, "pages", None) or []
-
-    page_texts = [
-        page.markdown
-        for page in pages
-        if getattr(page, "success", True)
-        and getattr(page, "markdown", None)
-    ]
-
-    if not page_texts:
-        raise RuntimeError("LlamaParse returned no successful Markdown pages.")
-
-    return "\n\n".join(page_texts)
+    return temp_path, total_bytes
 
 
-def parse_with_azure(file_path: Path) -> str:
-    from parsers.azure_parser import parse_document
-
-    return parse_document(file_path)
-
-
-PARSER_FUNCTIONS = {
-    "liteparse": parse_with_liteparse,
-    "docling": parse_with_docling,
-    "llamaparse": parse_with_llamaparse,
-    "azure": parse_with_azure,
-}
+def _upload_name(file: UploadFile) -> tuple[str, str]:
+    filename = Path(file.filename or "upload").name
+    return filename, Path(filename).suffix.lower()
 
 
 @app.post("/api/parse/{parser_id}")
@@ -191,8 +155,7 @@ async def parse_document(
     if parser is None:
         raise HTTPException(status_code=404, detail="Unknown parser.")
 
-    filename = Path(file.filename or "upload").name
-    extension = Path(filename).suffix.lower()
+    filename, extension = _upload_name(file)
 
     if not extension or extension not in parser["supported_formats"]:
         raise HTTPException(
@@ -206,39 +169,12 @@ async def parse_document(
     temp_path = None
 
     try:
-        # Stream to disk with a hard size limit instead of loading an
-        # arbitrarily large upload into memory.
-        total_bytes = 0
-
-        with tempfile.NamedTemporaryFile(
-            prefix="document_upload_",
-            suffix=extension,
-            delete=False,
-        ) as temp_file:
-            temp_path = Path(temp_file.name)
-
-            while True:
-                chunk = await file.read(UPLOAD_CHUNK_BYTES)
-                if not chunk:
-                    break
-
-                total_bytes += len(chunk)
-
-                if total_bytes > MAX_FILE_BYTES:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="File exceeds the 20 MB upload limit.",
-                    )
-
-                temp_file.write(chunk)
-
-        if total_bytes == 0:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-
-        started = time.perf_counter()
+        temp_path, total_bytes = await save_upload(file, extension)
 
         try:
-            markdown = PARSER_FUNCTIONS[parser_id](temp_path)
+            output, elapsed_seconds = await run_in_threadpool(
+                parser_runs.run_parser, parser_id, temp_path
+            )
         except subprocess.TimeoutExpired:
             raise HTTPException(
                 status_code=504,
@@ -254,8 +190,15 @@ async def parse_document(
                 detail=f"{type(exc).__name__}: {message[:800]}",
             ) from None
 
-        elapsed_seconds = time.perf_counter() - started
+        markdown = output["markdown"]
         output_bytes = len(markdown.encode("utf-8"))
+
+        if extension in PAGEABLE_EXTENSIONS:
+            boxes = output["boxes"]
+            boxes_note = output["boxes_note"]
+        else:
+            boxes = []
+            boxes_note = UNSUPPORTED_MESSAGE
 
         return {
             "status": "success",
@@ -271,9 +214,44 @@ async def parse_document(
             "metrics_note": (
                 "Latency measures parser execution, including cloud API "
                 "upload and response time where applicable. It excludes "
-                "the initial browser upload to this API."
+                "the initial browser upload to this API and time spent "
+                "waiting for another local parser to finish."
             ),
+            "boxes": boxes,
+            "box_levels": levels_of(boxes),
+            "boxes_note": boxes_note,
+            "table_count": output["table_count"],
+            "cold_start": output["cold_start"],
         }
+
+    finally:
+        await file.close()
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+@app.post("/api/pages")
+async def document_pages(file: UploadFile = File(...)):
+    """Render the uploaded PDF or image to page images for the box viewer."""
+    _, extension = _upload_name(file)
+    temp_path = None
+
+    try:
+        if extension not in PAGEABLE_EXTENSIONS:
+            raise HTTPException(status_code=415, detail=UNSUPPORTED_MESSAGE)
+
+        temp_path, _ = await save_upload(file, extension)
+
+        try:
+            return await run_in_threadpool(render_pages, temp_path)
+        except UnsupportedPagesFormat:
+            raise HTTPException(status_code=415, detail=UNSUPPORTED_MESSAGE)
+        except Exception as exc:
+            message = str(exc).replace(str(temp_path), "[temporary upload]")
+            raise HTTPException(
+                status_code=422,
+                detail=f"Could not render this file: {message[:300]}",
+            ) from None
 
     finally:
         await file.close()
