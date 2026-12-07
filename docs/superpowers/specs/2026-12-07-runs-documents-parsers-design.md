@@ -421,3 +421,52 @@ Format support                  LiteParse  Docling  LlamaParse  Azure DI
 - Deep links to a run or document.
 - A latency trend chart per document and parser.
 - Tags and notes on runs.
+
+## 10. Addendum: bounding-box downloads (approved 2026-12-07)
+
+**Intent.** The author's earlier internship deliverable was one folder per
+document and parser. It held two PNGs per page:
+
+- `page_0001.png`, the clean page;
+- `page_0001_bbox.png`, the same page with thin black box outlines, no fill
+  and no labels.
+
+The author wants app users to see their page output in that style and
+download it.
+
+**Approaches.**
+
+- **Server-side drawing on saved runs (chosen).** Every run is now saved with
+  its document (sections 7.1–7.3), so the backend can draw on the pages with
+  Pillow and package them with Python's `zipfile`. Both are already
+  available.
+- **Browser-side (rejected).** It works for one page, which the app already
+  does, but a multi-page ZIP or PDF would need a new library.
+
+**Design.**
+
+- **Box colour switch** in the box viewer: "By type" (as today) or "Black".
+  "Black" draws thin black outlines with no fill and no labels, both on
+  screen and in downloads.
+- **Download menu** in the viewer:
+  - This page (PNG). The existing download, now following the chosen style.
+  - All pages (ZIP). For every page, `page_0001.png` and
+    `page_0001_bbox.png`, the same naming as the author's deliverable.
+  - All pages (PDF). One PDF with boxes drawn on every page.
+- **Downloads follow the viewer's selection:** the current level (blocks,
+  lines or words) and the box types shown.
+- **Where the all-pages downloads appear:** wherever a saved run is shown,
+  meaning the Benchmark result, the run detail and the Compare cards. They
+  use `run_id`.
+- **Endpoint:**
+  `GET /api/runs/{id}/annotated?format=zip|pdf&style=black|kind&level=…&hide=…`.
+  - At most 100 pages are included. The viewer says so when a document has
+    more.
+  - The file is named `<document stem>-<parser id>-bbox.zip` (or `.pdf`).
+- **Errors:**
+  - an unknown run, or a missing stored copy, gives 404;
+  - formats that can't be rendered to pages give 415;
+  - a bad `format`, `style` or `level` gives 400.
+
+**Anti-goal.** Client documents are never used in demos or tests of this
+feature.

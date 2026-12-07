@@ -757,3 +757,105 @@ type ComparisonResultsProps = {
   `git commit -m "feat(frontend): parsers page; README for history and demo data"`.
 - [ ] **Step 6: Restart the author's dev backend** (default `data/`) so the
   running app serves the new endpoints. Confirm `GET /api/runs` gives 200.
+
+### Task 10: Bounding-box downloads (spec section 10)
+
+**Files:**
+- Create: `backend/annotate.py`
+- Modify: `backend/pages.py`. Extract
+  `page_images(path: Path, max_pages: int, long_side_px: int) -> tuple[list[Image.Image], int]`,
+  which returns the images and the total page count. `render_pages` uses it,
+  with unchanged output.
+- Modify: `backend/library_api.py` (the annotated endpoint)
+- Modify: `frontend/src/lib/library.ts` (`annotatedQuery`),
+  `frontend/src/lib/libraryApi.ts` (`annotatedUrl`),
+  `frontend/src/lib/exportImage.ts` (the style parameter) and
+  `frontend/src/components/BoxViewer.tsx` (the colour switch, the download
+  menu and the `runId` prop)
+- Modify: the callers that pass `runId`: `App.tsx`, `RunDetail.tsx` and
+  `ComparisonResults.tsx`
+- Create: `tests/test_annotate.py`. Extend `frontend/tests/library.test.ts`.
+
+**Interfaces:**
+- In `backend/annotate.py`:
+  - `KIND_COLORS` is the same hex values as `frontend/src/lib/boxes.ts`
+    `KIND_COLORS`.
+  - `draw_boxes(image: Image.Image, boxes: list[dict], style: str) -> Image.Image`
+    returns a new RGB image.
+    - `"black"`: a `(0, 0, 0)` outline with no fill, of width
+      `max(2, round(max(image.size) / 800))`.
+    - `"kind"`: an outline in the kind colour plus a 12 % alpha fill.
+  - `annotated_zip(path: Path, boxes: list[dict], style: str, max_pages: int = 100) -> bytes`
+    holds entries `page_0001.png` and `page_0001_bbox.png` per page, at the
+    archive root.
+  - `annotated_pdf(path: Path, boxes: list[dict], style: str, max_pages: int = 100) -> bytes`
+    is one PDF page per rendered page (Pillow `save_all`).
+- `GET /api/runs/{run_id}/annotated` takes these query parameters:
+  - `format` (`zip|pdf`, required) and `style` (`black|kind`, default
+    `black`);
+  - `level` (`block|line|word`; the default is the run's coarsest level);
+  - `hide` (comma-separated kinds).
+
+  It draws only the boxes at that level whose kind is not hidden, rendering
+  through the threadpool.
+  - Responses: `application/zip` or `application/pdf`, with
+    `Content-Disposition: attachment` and the filename
+    `<stem>-<parser_id>-bbox.<ext>`.
+  - Errors: 404 `"Run not found."` or the missing-copy message from Task 3;
+    415 `UNSUPPORTED_MESSAGE`; 400 `"Unknown format."`, `"Unknown style."` or
+    `"Unknown level."`.
+- In `library.ts`:
+  `annotatedQuery(opts: { format: 'zip' | 'pdf'; style: 'black' | 'kind'; level: BoxLevel | null; hidden: BoxKind[] }): string`.
+  Keys come in the order `format, style, level, hide`. `level` is omitted
+  when null. `hide` is in `KIND_ORDER` order and omitted when empty.
+- In `libraryApi.ts`: `annotatedUrl(runId: number, opts): string`.
+- In `exportImage.ts`:
+  `exportPagePng(page, boxes, filename, style: 'kind' | 'black' = 'kind')`.
+- `BoxViewer` gains the optional prop `runId?: number | null`.
+  - It holds `boxStyle: 'kind' | 'black'` state (default `'kind'`).
+  - The SVG overlay draws black outlines with no fill in black mode.
+  - Download becomes a small menu: This page (PNG), always available; All
+    pages (ZIP) and All pages (PDF), shown only when `runId` is set, as links
+    to `annotatedUrl`.
+  - When the document has more than 100 pages, the menu notes "First 100
+    pages."
+
+- [ ] **Step 1: Write the failing tests:**
+  - `tests/test_annotate.py`:
+    - `test_draw_black_outline`: a 200×200 white image and the box
+      `(0.25, 0.25, 0.75, 0.75)` → pixel `(50, 100)` is `(0, 0, 0)` and pixel
+      `(100, 100)` is `(255, 255, 255)`.
+    - `test_draw_kind_uses_kind_colour`: a `table` box → the edge pixel is
+      `#10b981`.
+    - `test_zip_names_match_deliverable`: a 2-page PDF →
+      `sorted(namelist)` is `page_0001.png`, `page_0001_bbox.png`,
+      `page_0002.png`, `page_0002_bbox.png`.
+    - `test_pdf_has_one_page_per_page`: `len(pypdfium2.PdfDocument(bytes)) == 2`.
+    - `test_endpoint_zip_filters_level_and_kinds`:
+      - seed a run with a `block` box and a `word` box in different places;
+      - `?format=zip&level=word` → the `_bbox` image is black at the word
+        box's edge and white at the block box's edge;
+      - `?format=zip&level=word&hide=text` (the word box is `text`) → no
+        black at the word edge either;
+      - the header is `attachment; filename="a-liteparse-bbox.zip"`.
+    - `test_endpoint_errors`: an unknown run → 404; a DOCX run → 415;
+      `format=gif` → 400 `"Unknown format."`; `style=red` → 400; a missing
+      stored copy → 404.
+  - `frontend/tests/library.test.ts`:
+    `annotatedQuery orders keys and kinds`. With `{format:'zip',
+    style:'black', level:'word', hidden:['other','title']}`, the result is
+    `"format=zip&style=black&level=word&hide=title,other"`. With
+    `level:null` and `hidden:[]`, it is `"format=pdf&style=kind"`.
+- [ ] **Step 2: Run the tests and confirm they fail:**
+  `… -m unittest tests.test_annotate -v` and `npm test`. Expected:
+  ImportError for `backend.annotate`, and a missing `annotatedQuery` export.
+- [ ] **Step 3: Implement** the backend, the helpers and the `BoxViewer`
+  changes, and pass `runId` from the three callers.
+- [ ] **Step 4: Run the full backend suite and the frontend checks, and
+  confirm they pass.** Then do a real check with a temp data folder: run
+  LiteParse on `synthetic_invoice.pdf`, then download the ZIP and the PDF;
+  the ZIP has 2 entries and the PDF has 1 page. Save the `_bbox` PNG to the
+  scratchpad and look at it.
+- [ ] **Step 5: Commit**:
+  `git commit -m "feat: bounding-box downloads (black style, all pages as ZIP or PDF)"`.
+
