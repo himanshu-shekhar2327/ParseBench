@@ -27,6 +27,8 @@ extracted content, and review available performance metrics.
 -   [Configure API credentials](#configure-api-credentials)
 -   [Run the application](#run-the-application)
 -   [Use the application](#use-the-application)
+-   [Bounding boxes and compare mode](#bounding-boxes-and-compare-mode)
+-   [Run the tests](#run-the-tests)
 -   [Benchmark methodology and
     metrics](#benchmark-methodology-and-metrics)
 -   [Project structure](#project-structure)
@@ -43,6 +45,13 @@ extracted content, and review available performance metrics.
     and Azure Document Intelligence.
 -   **Extracted-output inspection:** Review the text or structured
     output returned by the selected parser.
+-   **Bounding-box viewer:** See where each parser found titles, text,
+    tables, figures and lists, drawn on the document's pages.
+-   **Compare mode:** Run several parsers on the same file and see their
+    boxes, speed and output side by side, with "Fastest", "Most detailed
+    boxes" and "Most text" badges and a one-click comparison image.
+-   **Benchmark charts:** Latency and invoice-accuracy charts for the
+    saved benchmark results.
 -   **Latency reporting:** Inspect processing time for individual runs.
 -   **Historical benchmark view:** Load saved benchmark metrics from CSV
     files in `results/`.
@@ -271,6 +280,80 @@ configuration must allow the frontend origin you use.
 Use documents you are authorized to process. Review extracted content
 before relying on it for business or financial decisions.
 
+## Bounding boxes and compare mode
+
+### Bounding-box viewer
+
+After a run, open the **Bounding boxes** tab next to the parsed output.
+
+-   Boxes are coloured by kind: titles, text, tables, figures, lists,
+    headers/footers and other. The legend chips switch each kind on or
+    off.
+-   Switch between **blocks**, **lines** and **words** when the parser
+    returns more than one level.
+-   Hover a box to see its text. Click a box, or an entry in the list on
+    the right, to highlight it.
+-   **Download PNG** saves the current page with the visible boxes.
+
+| Parser     | Box levels           | Where the boxes come from                          |
+|------------|----------------------|----------------------------------------------------|
+| LiteParse  | block, line, word    | classified layout blocks, text items, word boxes   |
+| Docling    | block                | each document item's provenance box                |
+| LlamaParse | block                | expanded `items` (when the `fast` tier returns them) |
+| Azure DI   | block, line, word    | paragraphs/tables/figures, lines, words            |
+
+Boxes need page geometry, so they are shown for **PDFs and images** only.
+DOCX, XLSX and PPTX files still parse to text. The backend renders up to
+30 pages per document for the viewer.
+
+LlamaParse stays on the `fast` tier. If that tier returns no item boxes,
+the viewer says so; switching tier is a separate cost decision.
+
+### Compare mode
+
+Open **Compare** in the sidebar, choose a document and the parsers to
+run, and click **Run comparison**.
+
+-   **Cloud parsers** (LlamaParse, Azure) run in parallel and use API
+    credits. Untick them to compare only the local parsers.
+-   **Local parsers** (LiteParse, Docling) run one at a time so they don't
+    compete for the same CPU. A local parser shows *Queued* while the
+    other one runs, and its latency never includes that waiting time.
+-   The **first run** of a local parser after starting the backend
+    includes loading its models and is labelled *Includes model loading*.
+    For Docling this can take minutes; later runs are much faster.
+-   One page navigator moves every card. The comparison table and badges
+    only count parsers that finished; a failed parser shows its error.
+-   **Export comparison image** saves one PNG of the current page across
+    all finished parsers.
+
+API endpoints used by these views:
+
+-   `POST /api/parse/{parser_id}` returns, in addition to the Markdown
+    and timing, `boxes` (page fractions 0–1, origin top-left),
+    `box_levels`, `boxes_note`, `table_count` and `cold_start`.
+-   `POST /api/pages` renders a PDF's pages (or an image) to JPEG images
+    for the viewer.
+
+## Run the tests
+
+From the repository root, with `.venv` activated:
+
+``` bash
+python -m unittest discover -s tests -t . -v
+```
+
+From `frontend/`:
+
+``` bash
+npm test          # box helpers, badges and compare scheduling
+npm run build     # type-check and build
+npm run lint
+```
+
+The tests use fake parser responses, so they need no API keys and make
+no cloud calls.
+
 ## Benchmark methodology and metrics
 
 ParseBench separates several evaluation dimensions because they measure
@@ -332,6 +415,8 @@ ParseBench/
 ├── frontend/                # React + TypeScript + Vite application
 ├── parsers/                 # Parser-specific integration code, where applicable
 ├── results/                 # Saved benchmark CSV files
+├── tests/                   # Backend unit tests (unittest)
+├── docs/superpowers/        # Design and implementation plan for boxes/compare
 ├── requirements.txt         # Python dependencies
 ├── .env.example             # Safe template for environment variables
 ├── .gitignore

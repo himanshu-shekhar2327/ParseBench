@@ -2,11 +2,13 @@
 import { useEffect, useState } from 'react'
 import {
   Activity, BarChart3, BookOpen, Check, ChevronDown, Clock3,
-  Code2, Copy, FileText, FolderOpen, Gauge, History, Layers3,
+  Code2, Columns2, Copy, FileText, FolderOpen, Gauge, History, Layers3,
   Menu, Play, Plus, ScanSearch, Settings, ShieldCheck, Table2, UploadCloud, X,
 } from 'lucide-react'
 
+import BenchmarkCharts from './components/BenchmarkCharts'
 import BoxViewer from './components/BoxViewer'
+import CompareView from './components/CompareView'
 import FileDrop from './components/FileDrop'
 import {
   API, fetchPages, isPageable, parseFile,
@@ -77,6 +79,7 @@ function getOutputForFormat(format: OutputFormat, markdown: string, filename: st
 
 const nav = [
   { name: 'Benchmark', icon: BarChart3 },
+  { name: 'Compare', icon: Columns2 },
   { name: 'Runs history', icon: History },
   { name: 'Documents', icon: FolderOpen },
   { name: 'Parsers', icon: Layers3 },
@@ -338,6 +341,8 @@ export default function App() {
                 {benchmarkLoading && !benchmarkSummary && (
                   <p className="mt-3 text-xs text-slate-500">Loading benchmark metrics…</p>
                 )}
+
+                {benchmarkSummary && <BenchmarkCharts metrics={benchmarkSummary.metrics} />}
 
                 {benchmarkSummary && (
                   <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -633,6 +638,8 @@ export default function App() {
                 </section>
               )}
             </>
+          ) : activeNav === 'Compare' ? (
+            <CompareView file={file} onSelectFile={selectFile} onClearFile={clearFile} />
           ) : (
             <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm sm:p-12">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600"><Layers3 size={23} /></div>
