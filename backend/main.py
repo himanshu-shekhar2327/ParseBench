@@ -1,4 +1,6 @@
+import importlib.util
 import logging
+import os
 import tempfile
 from pathlib import Path
 
@@ -42,6 +44,9 @@ UPLOAD_CHUNK_BYTES = 1024 * 1024
 PARSERS = [
     {
         "id": "liteparse",
+        "box_levels": ["block", "line", "word"],
+        "required_env": [],
+        "module": "liteparse",
         "name": "LiteParse",
         "type": "local",
         "supported_formats": [
@@ -51,6 +56,9 @@ PARSERS = [
     },
     {
         "id": "docling",
+        "box_levels": ["block"],
+        "required_env": [],
+        "module": "docling",
         "name": "Docling",
         "type": "local",
         "supported_formats": [
@@ -60,6 +68,9 @@ PARSERS = [
     },
     {
         "id": "llamaparse",
+        "box_levels": ["block"],
+        "required_env": ["LLAMA_CLOUD_API_KEY"],
+        "module": "llama_cloud",
         "name": "LlamaParse",
         "type": "cloud",
         "supported_formats": [
@@ -69,6 +80,9 @@ PARSERS = [
     },
     {
         "id": "azure",
+        "box_levels": ["block", "line", "word"],
+        "required_env": ["AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT", "AZURE_DOCUMENT_INTELLIGENCE_KEY"],
+        "module": "azure.ai.documentintelligence",
         "name": "Azure Document Intelligence",
         "type": "cloud",
         "supported_formats": [
@@ -99,9 +113,41 @@ def benchmark_summary():
     return get_benchmark_summary()
 
 
+EMPTY_STATS = {
+    "runs": 0,
+    "successes": 0,
+    "failures": 0,
+    "median_warm_latency_seconds": None,
+    "last_run_at": None,
+}
+
+
+def _importable(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):  # a missing parent package raises
+        return False
+
+
 @app.get("/api/parsers")
 def list_parsers():
-    return {"parsers": PARSERS}
+    """Parsers with readiness and stats. Only variable *names* are returned,
+    never their values."""
+    stats = history.parser_stats()
+    parsers = []
+    for parser in PARSERS:
+        missing_env = [name for name in parser["required_env"] if not os.environ.get(name)]
+        parsers.append({
+            "id": parser["id"],
+            "name": parser["name"],
+            "type": parser["type"],
+            "supported_formats": parser["supported_formats"],
+            "box_levels": parser["box_levels"],
+            "missing_env": missing_env,
+            "configured": not missing_env and _importable(parser["module"]),
+            "stats": stats.get(parser["id"], dict(EMPTY_STATS)),
+        })
+    return {"parsers": parsers}
 
 
 async def save_upload(file: UploadFile, extension: str) -> tuple[Path, int]:

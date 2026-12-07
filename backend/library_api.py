@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from backend import history
+from backend import history, samples
 from backend.pages import UNSUPPORTED_MESSAGE, UnsupportedPagesFormat, render_pages, render_thumbnail
 
 router = APIRouter(prefix="/api")
@@ -139,3 +139,17 @@ def delete_document(document_id: str):
     if not history.delete_document(document_id):
         raise HTTPException(status_code=404, detail=DOCUMENT_NOT_FOUND)
     return Response(status_code=204)
+
+
+@router.get("/samples")
+def list_samples():
+    return {"samples": samples.list_samples()}
+
+
+@router.get("/samples/file")
+def sample_file(path: str):
+    try:
+        resolved = samples.sample_path(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return FileResponse(resolved, filename=resolved.name)
