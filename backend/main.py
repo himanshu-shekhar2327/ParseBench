@@ -1,3 +1,4 @@
+import logging
 import tempfile
 from pathlib import Path
 
@@ -5,8 +6,9 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from backend import parser_runs
+from backend import history, parser_runs
 from backend.benchmark_metrics import get_benchmark_summary
 from backend.boxes import levels_of
 from backend.pages import PAGEABLE_EXTENSIONS, UNSUPPORTED_MESSAGE, UnsupportedPagesFormat, render_pages
@@ -26,7 +28,7 @@ app.add_middleware(
         "http://127.0.0.1:5174",
     ],
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -144,6 +146,50 @@ def _upload_name(file: UploadFile) -> tuple[str, str]:
     return filename, Path(filename).suffix.lower()
 
 
+logger = logging.getLogger(__name__)
+
+
+def _save_run(
+    temp_path: Path,
+    filename: str,
+    extension: str,
+    parser_id: str,
+    *,
+    status: str,
+    error: str | None,
+    latency_seconds: float | None,
+    output: dict | None,
+    boxes: list,
+    boxes_note: str | None,
+) -> tuple[int | None, str | None]:
+    """Save the document and this run. Returns (run_id, document_id).
+
+    Never raises: a storage problem must not cost the user a parse result
+    (possibly a paid cloud one), so failures are logged and (None, None)
+    is returned.
+    """
+    try:
+        document_id = history.store_document(temp_path, filename, extension)
+        run_id = history.record_run(
+            document_id,
+            filename,
+            parser_id,
+            PARSER_BY_ID[parser_id]["name"],
+            status=status,
+            error=error,
+            latency_seconds=latency_seconds,
+            cold_start=bool(output and output["cold_start"]),
+            markdown=output["markdown"] if output else "",
+            boxes=boxes,
+            boxes_note=boxes_note,
+            table_count=output["table_count"] if output else None,
+        )
+        return run_id, document_id
+    except Exception:
+        logger.exception("Could not save the %s run of %s to history", parser_id, filename)
+        return None, None
+
+
 @app.post("/api/parse/{parser_id}")
 async def parse_document(
     parser_id: str,
@@ -174,17 +220,21 @@ async def parse_document(
             output, elapsed_seconds = await run_in_threadpool(
                 parser_runs.run_parser, parser_id, temp_path
             )
-        except parser_runs.ParserTimeout as exc:
-            raise HTTPException(status_code=504, detail=str(exc)) from None
         except HTTPException:
             raise
         except Exception as exc:
-            # Return a useful error without exposing server paths or secrets.
-            message = str(exc).replace(str(temp_path), "[temporary upload]")
-            raise HTTPException(
-                status_code=502,
-                detail=f"{type(exc).__name__}: {message[:800]}",
-            ) from None
+            if isinstance(exc, parser_runs.ParserTimeout):
+                status, status_code, detail = "timeout", 504, str(exc)
+            else:
+                # Return a useful error without exposing server paths or secrets.
+                message = str(exc).replace(str(temp_path), "[temporary upload]")
+                status, status_code, detail = "failed", 502, f"{type(exc).__name__}: {message[:800]}"
+            run_id, _ = await run_in_threadpool(
+                _save_run, temp_path, filename, extension, parser_id,
+                status=status, error=detail, latency_seconds=None,
+                output=None, boxes=[], boxes_note=None,
+            )
+            return JSONResponse(status_code=status_code, content={"detail": detail, "run_id": run_id})
 
         markdown = output["markdown"]
         output_bytes = len(markdown.encode("utf-8"))
@@ -196,6 +246,13 @@ async def parse_document(
             boxes = []
             boxes_note = UNSUPPORTED_MESSAGE
 
+        latency_seconds = round(elapsed_seconds, 4)
+        run_id, document_id = await run_in_threadpool(
+            _save_run, temp_path, filename, extension, parser_id,
+            status="success", error=None, latency_seconds=latency_seconds,
+            output=output, boxes=boxes, boxes_note=boxes_note,
+        )
+
         return {
             "status": "success",
             "parser_id": parser_id,
@@ -203,7 +260,7 @@ async def parse_document(
             "filename": filename,
             "format": extension,
             "input_bytes": total_bytes,
-            "latency_seconds": round(elapsed_seconds, 4),
+            "latency_seconds": latency_seconds,
             "output_bytes": output_bytes,
             "output_characters": len(markdown),
             "output_markdown": markdown,
@@ -218,6 +275,8 @@ async def parse_document(
             "boxes_note": boxes_note,
             "table_count": output["table_count"],
             "cold_start": output["cold_start"],
+            "run_id": run_id,
+            "document_id": document_id,
         }
 
     finally:

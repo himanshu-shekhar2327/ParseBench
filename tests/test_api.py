@@ -1,6 +1,7 @@
 """API behaviour of the parse and pages endpoints, with the real parsers
 replaced by fakes (no parser models, no API keys, no cloud calls)."""
 
+import os
 import tempfile
 import threading
 import time
@@ -10,7 +11,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from backend import parser_runs
+from backend import history, parser_runs
 from backend.main import app
 from tests.helpers import pdf_bytes
 
@@ -144,6 +145,70 @@ class RunParserLockTests(unittest.TestCase):
                 thread.start()
                 self.assertTrue(done.wait(2), "cloud parser waited for the local-parser lock")
             thread.join(2)
+
+
+class RunSavingTests(unittest.TestCase):
+    """Every parse is saved with its document; rejected uploads are not."""
+
+    def setUp(self):
+        self.client = TestClient(app)
+        patcher = mock.patch.dict(os.environ, {"PARSEBENCH_DATA_DIR": tempfile.mkdtemp()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, parser_id="liteparse", name="a.pdf", data=PDF, fake=None):
+        with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, {parser_id: fake or fake_output()}):
+            return self.client.post(f"/api/parse/{parser_id}", files={"file": (name, data, "application/pdf")})
+
+    def test_success_is_saved(self):
+        body = self.post().json()
+        self.assertIsInstance(body["run_id"], int)
+        self.assertEqual(len(body["document_id"]), 64)
+        self.assertEqual(history.get_run(body["run_id"])["output_markdown"], "# Hi")
+
+    def test_parser_error_is_saved_as_failed(self):
+        def broken(path):
+            raise RuntimeError("boom")
+        r = self.post("docling", fake=broken)
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual(r.json()["detail"], "RuntimeError: boom")
+        run = history.get_run(r.json()["run_id"])
+        self.assertEqual((run["status"], run["error"]), ("failed", "RuntimeError: boom"))
+        self.assertIsNone(run["latency_seconds"])
+
+    def test_timeout_is_saved_as_timeout(self):
+        def stuck(path):
+            raise parser_runs.ParserTimeout("LiteParse took longer than 10 minutes and was stopped.")
+        r = self.post(fake=stuck)
+        self.assertEqual(r.status_code, 504)
+        self.assertEqual(history.get_run(r.json()["run_id"])["status"], "timeout")
+
+    def test_rejected_requests_are_not_saved(self):
+        self.assertEqual(self.post("nope").status_code, 404)
+        self.assertEqual(self.post(name="a.exe").status_code, 415)
+        self.assertEqual(self.post(data=b"").status_code, 400)
+        with mock.patch("backend.main.MAX_FILE_BYTES", 10):
+            self.assertEqual(self.post().status_code, 413)
+        self.assertEqual(history.list_runs()[1], 0)
+
+    def test_save_failure_still_returns_result(self):
+        with mock.patch("backend.history.record_run", side_effect=OSError("disk full")),                 self.assertLogs("backend.main", "ERROR") as logs:
+            r = self.post()
+        self.assertIn("Could not save the liteparse run of a.pdf", logs.output[0])
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["output_markdown"], "# Hi")
+        self.assertIsNone(r.json()["run_id"])
+
+    def test_same_file_two_names_one_document(self):
+        first, second = self.post(name="a.pdf").json(), self.post(name="b.pdf").json()
+        self.assertEqual(first["document_id"], second["document_id"])
+        self.assertNotEqual(first["run_id"], second["run_id"])
+
+    def test_cors_allows_delete(self):
+        r = self.client.options("/api/runs/1", headers={
+            "Origin": "http://localhost:5173", "Access-Control-Request-Method": "DELETE"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("DELETE", r.headers["access-control-allow-methods"])
 
 
 if __name__ == "__main__":
