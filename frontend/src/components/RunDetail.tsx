@@ -208,6 +208,8 @@ export default function RunDetail({ runId, onBack, onRunAgain, onOpenInCompare, 
                 levels={run.box_levels}
                 note={run.boxes_note}
                 downloadName={`${stem(run.filename)}-${run.parser_id}`}
+                runId={run.id}
+                totalPages={pages.page_count}
               />
             ) : (
               <div className="h-64 animate-pulse rounded-xl bg-slate-100" />

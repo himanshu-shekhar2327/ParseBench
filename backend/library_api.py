@@ -5,13 +5,16 @@ Everything here reads from backend.history; nothing here runs a parser.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from backend import history, samples
+from backend.annotate import STYLES, annotated_pdf, annotated_zip
 from backend.pages import UNSUPPORTED_MESSAGE, UnsupportedPagesFormat, render_pages, render_thumbnail
 
 router = APIRouter(prefix="/api")
@@ -19,6 +22,8 @@ router = APIRouter(prefix="/api")
 RUN_NOT_FOUND = "Run not found."
 DOCUMENT_NOT_FOUND = "Document not found."
 MISSING_COPY = "The stored copy of this document is missing."
+BOX_LEVELS = ("block", "line", "word")  # coarsest first
+ANNOTATED_FORMATS = {"zip": ("application/zip", annotated_zip), "pdf": ("application/pdf", annotated_pdf)}
 
 
 def _filters(q, parser, status, document) -> dict:
@@ -79,6 +84,46 @@ def delete_run(run_id: int):
     if not history.delete_run(run_id):
         raise HTTPException(status_code=404, detail=RUN_NOT_FOUND)
     return Response(status_code=204)
+
+
+def _attachment(filename: str) -> str:
+    """A Content-Disposition value; non-ASCII names use RFC 5987 encoding."""
+    quoted = quote(filename)
+    if quoted != filename:
+        return f"attachment; filename*=utf-8''{quoted}"
+    return f'attachment; filename="{filename}"'
+
+
+@router.get("/runs/{run_id}/annotated")
+async def annotated_run(
+    run_id: int,
+    format: str,
+    style: str = "black",
+    level: str | None = None,
+    hide: str | None = None,
+):
+    """Every page with this run's boxes drawn on it, as a ZIP or a PDF. Only the
+    boxes at ``level`` (default: the run's coarsest) whose kind is not hidden."""
+    run = history.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=RUN_NOT_FOUND)
+    if format not in ANNOTATED_FORMATS:
+        raise HTTPException(status_code=400, detail="Unknown format.")
+    if style not in STYLES:
+        raise HTTPException(status_code=400, detail="Unknown style.")
+    if level is not None and level not in BOX_LEVELS:
+        raise HTTPException(status_code=400, detail="Unknown level.")
+    _, path = stored_copy(run["document_id"])
+
+    if level is None:
+        level = next((name for name in BOX_LEVELS if name in run["box_levels"]), None)
+    hidden = {kind.strip() for kind in (hide or "").split(",") if kind.strip()}
+    boxes = [box for box in run["boxes"] if box["level"] == level and box["kind"] not in hidden]
+
+    media_type, build = ANNOTATED_FORMATS[format]
+    content = await _render(partial(build, boxes=boxes, style=style), path)
+    filename = f"{Path(run['filename']).stem}-{run['parser_id']}-bbox.{format}"
+    return Response(content=content, media_type=media_type, headers={"Content-Disposition": _attachment(filename)})
 
 
 @router.get("/documents")

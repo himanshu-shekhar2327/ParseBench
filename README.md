@@ -295,7 +295,17 @@ After a run, open the **Bounding boxes** tab next to the parsed output.
     returns more than one level.
 -   Hover a box to see its text. Click a box, or an entry in the list on
     the right, to highlight it.
--   **Download PNG** saves the current page with the visible boxes.
+-   **By type / Black** switches the box colours. **Black** draws thin
+    black outlines with no fill and no labels, on screen and in downloads.
+-   **Download** offers:
+    -   **This page (PNG)**: the current page with the visible boxes;
+    -   **All pages (ZIP)**: for every page, `page_0001.png` (clean) and
+        `page_0001_bbox.png` (with boxes);
+    -   **All pages (PDF)**: one PDF with the boxes drawn on every page.
+
+    The all-pages downloads follow the current level and the box types
+    shown, cover at most 100 pages, and appear wherever a saved run is
+    shown (Benchmark, the run detail and the Compare cards).
 
 | Parser     | Box levels           | Where the boxes come from                          |
 |------------|----------------------|----------------------------------------------------|
@@ -401,6 +411,10 @@ API endpoints used by these pages:
     `documents/`.
 -   `GET /api/parsers`: readiness, box levels, supported formats and run
     statistics per parser.
+-   `GET /api/runs/{id}/annotated?format=zip|pdf&style=black|kind&level=…&hide=…`:
+    the run's pages with its boxes drawn on them (at most 100 pages);
+    `level` defaults to the run's coarsest and `hide` lists box types to
+    leave out.
 -   `POST /api/parse/{parser_id}` also returns `run_id` and `document_id`;
     a failed or timed-out parse returns `{"detail", "run_id"}`.
 

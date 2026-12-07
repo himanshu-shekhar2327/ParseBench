@@ -622,6 +622,8 @@ export default function App() {
                           levels={result.box_levels}
                           note={result.boxes_note}
                           downloadName={`${result.filename.replace(/\.[^.]+$/, '')}-${result.parser_id}`}
+                          runId={typeof result.run_id === 'number' ? result.run_id : null}
+                          totalPages={pages.result.page_count}
                         />
                       </div>
                     ) : (

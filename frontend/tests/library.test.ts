@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  annotatedQuery,
   compareSelectionProblem,
   formatMatrix,
   formatRunTime,
@@ -95,4 +96,12 @@ test('toCompareEntry maps success and failure', () => {
 
 test('defaultCompareSelection is local parsers only', () => {
   assert.deepEqual([...defaultCompareSelection()].sort(), ['docling', 'liteparse'])
+})
+
+test('annotatedQuery orders keys and kinds', () => {
+  assert.equal(
+    annotatedQuery({ format: 'zip', style: 'black', level: 'word', hidden: ['other', 'title'] }),
+    'format=zip&style=black&level=word&hide=title,other',
+  )
+  assert.equal(annotatedQuery({ format: 'pdf', style: 'kind', level: null, hidden: [] }), 'format=pdf&style=kind')
 })

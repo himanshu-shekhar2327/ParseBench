@@ -1,7 +1,9 @@
 // Calls for saved runs, documents, samples and parser status.
 import { API, readJson, type PagesResult } from './api.ts'
 import {
+  annotatedQuery,
   runsQueryString,
+  type AnnotatedOptions,
   type DocumentDetail,
   type DocumentSummary,
   type ParserStatus,
@@ -88,4 +90,13 @@ export function sampleFile(sample: SampleDocument): Promise<File> {
 
 export async function listParsers(): Promise<ParserStatus[]> {
   return (await getJson<{ parsers: ParserStatus[] }>('/api/parsers')).parsers
+}
+
+export function annotatedUrl(runId: number, opts: AnnotatedOptions): string {
+  return `${API}/api/runs/${runId}/annotated?${annotatedQuery(opts)}`
+}
+
+/** The annotated ZIP or PDF as a file; throws ApiError with the backend's message on failure. */
+export function annotatedFile(runId: number, opts: AnnotatedOptions, filename: string): Promise<File> {
+  return fileFrom(`/api/runs/${runId}/annotated?${annotatedQuery(opts)}`, filename)
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, Eye, EyeOff } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Eye, EyeOff } from 'lucide-react'
 
 import type { Box, BoxKind, BoxLevel, PageImage } from '../lib/api'
 import {
@@ -12,9 +12,18 @@ import {
   toPixelRect,
   visibleBoxes,
 } from '../lib/boxes'
-import { exportPagePng } from '../lib/exportImage'
+import { exportPagePng, saveBlob, type BoxStyle } from '../lib/exportImage'
+import { annotatedFile } from '../lib/libraryApi'
 
 type Zoom = 'fit' | 'actual' | 'large'
+
+const STYLES: { value: BoxStyle; label: string }[] = [
+  { value: 'kind', label: 'By type' },
+  { value: 'black', label: 'Black' },
+]
+
+/** The backend's page cap for the all-pages downloads. */
+const DOWNLOAD_PAGE_CAP = 100
 
 const ZOOMS: { value: Zoom; label: string }[] = [
   { value: 'fit', label: 'Fit width' },
@@ -33,8 +42,12 @@ export type BoxViewerProps = {
   /** Controlled page (compare mode). When onPageChange is given the parent owns navigation. */
   page?: number
   onPageChange?: (page: number) => void
-  /** File name stem for the PNG download. */
+  /** File name stem for the downloads. */
   downloadName?: string
+  /** The saved run these boxes belong to; enables the all-pages ZIP and PDF downloads. */
+  runId?: number | null
+  /** The document's total page count, when more pages exist than were rendered. */
+  totalPages?: number | null
 }
 
 function Segmented<T extends string>({
@@ -69,6 +82,8 @@ export default function BoxViewer({
   page: controlledPage,
   onPageChange,
   downloadName = 'page',
+  runId = null,
+  totalPages = null,
 }: BoxViewerProps) {
   const [internalPage, setInternalPage] = useState(1)
   const [chosenLevel, setChosenLevel] = useState<BoxLevel | null>(null)
@@ -76,7 +91,10 @@ export default function BoxViewer({
   const [hovered, setHovered] = useState<Box | null>(null)
   const [selected, setSelected] = useState<Box | null>(null)
   const [zoom, setZoom] = useState<Zoom>('fit')
-  const [exporting, setExporting] = useState(false)
+  const [boxStyle, setBoxStyle] = useState<BoxStyle>('kind')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [exporting, setExporting] = useState<'' | 'png' | 'zip' | 'pdf'>('')
+  const [exportError, setExportError] = useState('')
   const listRef = useRef<HTMLOListElement>(null)
 
   const pageCount = pages.length
@@ -113,11 +131,32 @@ export default function BoxViewer({
 
   async function downloadPng() {
     if (!pageImage) return
-    setExporting(true)
+    setMenuOpen(false)
+    setExporting('png')
+    setExportError('')
     try {
-      await exportPagePng(pageImage, shown, `${downloadName}-page-${page}.png`)
+      await exportPagePng(pageImage, shown, `${downloadName}-page-${page}.png`, boxStyle)
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : 'Could not save the PNG.')
     } finally {
-      setExporting(false)
+      setExporting('')
+    }
+  }
+
+  /** Every page (up to the cap) drawn on the server, following the current style, level and kinds. */
+  async function downloadAll(format: 'zip' | 'pdf') {
+    if (runId == null) return
+    setMenuOpen(false)
+    setExporting(format)
+    setExportError('')
+    const filename = `${downloadName}-bbox.${format}`
+    try {
+      const file = await annotatedFile(runId, { format, style: boxStyle, level, hidden: [...hidden] }, filename)
+      saveBlob(file, filename)
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : 'Could not prepare the download.')
+    } finally {
+      setExporting('')
     }
   }
 
@@ -153,16 +192,45 @@ export default function BoxViewer({
           <Segmented small={compact} options={levelOptions} value={level} onChange={setChosenLevel} />
         )}
         {!compact && <Segmented options={ZOOMS} value={zoom} onChange={setZoom} />}
-        {!compact && (
+        <Segmented small={compact} options={STYLES} value={boxStyle} onChange={setBoxStyle} />
+        <div className="relative ml-auto">
           <button
-            onClick={downloadPng}
-            disabled={exporting}
-            className="ml-auto inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-[11px] font-semibold text-white hover:bg-slate-700 disabled:opacity-50"
+            onClick={() => setMenuOpen((open) => !open)}
+            disabled={!!exporting}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            className={`inline-flex items-center gap-1.5 rounded-lg bg-slate-900 font-semibold text-white hover:bg-slate-700 disabled:opacity-50 ${compact ? 'px-2 py-1 text-[10px]' : 'px-3 py-2 text-[11px]'}`}
           >
-            <Download size={14} /> {exporting ? 'Saving…' : 'Download PNG'}
+            <Download size={compact ? 12 : 14} />
+            {exporting ? (exporting === 'png' ? 'Saving…' : 'Preparing…') : 'Download'}
+            <ChevronDown size={compact ? 11 : 13} />
           </button>
-        )}
+          {menuOpen && (
+            <>
+              <button aria-label="Close menu" className="fixed inset-0 z-20 cursor-default" onClick={() => setMenuOpen(false)} />
+              <div role="menu" className="absolute right-0 z-30 mt-1 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-[11px] shadow-lg">
+                <button role="menuitem" onClick={downloadPng} className="block w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50">This page (PNG)</button>
+                {runId != null && (
+                  <>
+                    <button role="menuitem" onClick={() => downloadAll('zip')} className="block w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50">
+                      All pages (ZIP)
+                      <span className="block text-[10px] text-slate-400">page_0001.png + page_0001_bbox.png per page</span>
+                    </button>
+                    <button role="menuitem" onClick={() => downloadAll('pdf')} className="block w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50">All pages (PDF)</button>
+                    {(totalPages ?? pageCount) > DOWNLOAD_PAGE_CAP && (
+                      <p className="border-t border-slate-100 px-3 py-1.5 text-[10px] text-slate-400">First {DOWNLOAD_PAGE_CAP} pages.</p>
+                    )}
+                  </>
+                )}
+                <p className="border-t border-slate-100 px-3 py-1.5 text-[10px] text-slate-400">
+                  {boxStyle === 'black' ? 'Black outlines' : 'Coloured by type'} · {level ? LEVEL_LABELS[level].toLowerCase() : 'no boxes'} · shown types only
+                </p>
+              </div>
+            </>
+          )}
+        </div>
       </div>
+      {exportError && <p role="alert" className="text-[11px] font-medium text-rose-600">{exportError}</p>}
 
       {/* Legend = kind toggles */}
       {kindsPresent.length > 0 && (
@@ -206,7 +274,8 @@ export default function BoxViewer({
             >
               {shown.map((box, index) => {
                 const rect = toPixelRect(box, pageImage.width_px, pageImage.height_px)
-                const color = KIND_COLORS[box.kind]
+                const black = boxStyle === 'black'
+                const color = black ? '#000000' : KIND_COLORS[box.kind]
                 const isSelected = box === activeSelected
                 const isHovered = box === activeHovered
                 return (
@@ -217,9 +286,10 @@ export default function BoxViewer({
                     width={rect.w}
                     height={rect.h}
                     fill={color}
-                    fillOpacity={isSelected ? 0.3 : isHovered ? 0.22 : 0.12}
+                    // Black mode has no fill; a zero-opacity fill still catches hover and clicks.
+                    fillOpacity={black ? (isSelected ? 0.12 : isHovered ? 0.06 : 0) : isSelected ? 0.3 : isHovered ? 0.22 : 0.12}
                     stroke={color}
-                    strokeWidth={isSelected ? 3.5 : isHovered ? 2.5 : compact ? 1.25 : 2}
+                    strokeWidth={isSelected ? 3.5 : isHovered ? 2.5 : compact || black ? 1.25 : 2}
                     vectorEffect="non-scaling-stroke"
                     className="cursor-pointer transition-[fill-opacity]"
                     onMouseEnter={() => setHovered(box)}

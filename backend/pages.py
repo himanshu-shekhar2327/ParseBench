@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import io
+from collections.abc import Iterator
 from pathlib import Path
 
 from PIL import Image
@@ -36,43 +37,61 @@ def _page_entry(number: int, image: Image.Image, jpeg_quality: int) -> dict:
     }
 
 
-def _render_pdf(path: Path, max_pages: int, long_side_px: int, jpeg_quality: int):
+def _pageable_extension(path: Path) -> str:
+    extension = path.suffix.lower()
+    if extension not in PAGEABLE_EXTENSIONS:
+        raise UnsupportedPagesFormat(UNSUPPORTED_MESSAGE)
+    return extension
+
+
+def count_pages(path: Path) -> int:
+    """How many pages a PDF has (an image is one page)."""
+    path = Path(path)
+    if _pageable_extension(path) != ".pdf":
+        return 1
     import pypdfium2 as pdfium
 
     pdf = pdfium.PdfDocument(str(path))
     try:
-        page_count = len(pdf)
-        pages = []
-        for index in range(min(page_count, max_pages)):
-            page = pdf[index]
-            try:
-                width, height = page.get_size()
-                scale = long_side_px / max(width, height)
-                bitmap = page.render(scale=scale)
-                pages.append(_page_entry(index + 1, bitmap.to_pil(), jpeg_quality))
-            finally:
-                page.close()
-        return page_count, pages
+        return len(pdf)
     finally:
         pdf.close()
 
 
-def _render_image(path: Path, long_side_px: int, jpeg_quality: int):
-    with Image.open(path) as source:
-        source.seek(0)  # multi-frame TIFFs: first frame only
-        image = source.convert("RGB")
-    image.thumbnail((long_side_px, long_side_px))  # shrinks only, never upscales
-    return 1, [_page_entry(1, image, jpeg_quality)]
+def iter_page_images(path: Path, max_pages: int, long_side_px: int) -> Iterator[Image.Image]:
+    """Yield up to ``max_pages`` pages as RGB images, ``long_side_px`` on the
+    long side (images are only ever shrunk). One page is held at a time, so a
+    long document does not fill memory."""
+    path = Path(path)
+    if _pageable_extension(path) != ".pdf":
+        with Image.open(path) as source:
+            source.seek(0)  # multi-frame TIFFs: first frame only
+            image = source.convert("RGB")
+        image.thumbnail((long_side_px, long_side_px))  # shrinks only, never upscales
+        yield image
+        return
+
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        for index in range(min(len(pdf), max_pages)):
+            page = pdf[index]
+            try:
+                width, height = page.get_size()
+                bitmap = page.render(scale=long_side_px / max(width, height))
+                image = bitmap.to_pil().convert("RGB")  # a copy, independent of the bitmap
+            finally:
+                page.close()
+            yield image
+    finally:
+        pdf.close()
 
 
 def render_thumbnail(path: Path, long_side_px: int = 320, jpeg_quality: int = 80) -> bytes:
     """A JPEG of page 1, at most ``long_side_px`` on its long side."""
     path = Path(path)
-    extension = path.suffix.lower()
-    if extension not in PAGEABLE_EXTENSIONS:
-        raise UnsupportedPagesFormat(UNSUPPORTED_MESSAGE)
-
-    if extension == ".pdf":
+    if _pageable_extension(path) == ".pdf":
         import pypdfium2 as pdfium
 
         pdf = pdfium.PdfDocument(str(path))
@@ -111,14 +130,11 @@ def render_pages(
     JPEG data URL. ``note`` explains when pages were left out.
     """
     path = Path(path)
-    extension = path.suffix.lower()
-    if extension not in PAGEABLE_EXTENSIONS:
-        raise UnsupportedPagesFormat(UNSUPPORTED_MESSAGE)
-
-    if extension == ".pdf":
-        page_count, pages = _render_pdf(path, max_pages, long_side_px, jpeg_quality)
-    else:
-        page_count, pages = _render_image(path, long_side_px, jpeg_quality)
+    page_count = count_pages(path)
+    pages = [
+        _page_entry(number, image, jpeg_quality)
+        for number, image in enumerate(iter_page_images(path, max_pages, long_side_px), start=1)
+    ]
 
     note = None
     if page_count > len(pages):

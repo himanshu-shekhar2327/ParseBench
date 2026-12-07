@@ -27,6 +27,8 @@ function withAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
+export type BoxStyle = 'kind' | 'black'
+
 function drawBoxes(
   ctx: CanvasRenderingContext2D,
   boxes: readonly Box[],
@@ -34,7 +36,18 @@ function drawBoxes(
   y: number,
   width: number,
   height: number,
+  style: BoxStyle = 'kind',
 ) {
+  if (style === 'black') {
+    // Thin black outlines, no fill, no labels: the same width the backend draws.
+    ctx.lineWidth = Math.max(2, Math.round(Math.max(width, height) / 800))
+    ctx.strokeStyle = '#000000'
+    for (const box of boxes) {
+      const rect = toPixelRect(box, width, height)
+      ctx.strokeRect(x + rect.x, y + rect.y, rect.w, rect.h)
+    }
+    return
+  }
   ctx.lineWidth = 2
   for (const box of boxes) {
     const rect = toPixelRect(box, width, height)
@@ -46,6 +59,17 @@ function drawBoxes(
   }
 }
 
+/** Save a blob as a file through a temporary link. */
+export function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  // Revoke after the click has been handled; revoking at once can cancel large downloads.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 function download(canvas: HTMLCanvasElement, filename: string): Promise<void> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -53,12 +77,7 @@ function download(canvas: HTMLCanvasElement, filename: string): Promise<void> {
         reject(new Error('Could not create the PNG.'))
         return
       }
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = filename
-      link.click()
-      URL.revokeObjectURL(url)
+      saveBlob(blob, filename)
       resolve()
     }, 'image/png')
   })
@@ -71,14 +90,14 @@ function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
 }
 
 /** One page image with its boxes, at the page image's own resolution. */
-export async function exportPagePng(page: PageImage, boxes: Box[], filename: string): Promise<void> {
+export async function exportPagePng(page: PageImage, boxes: Box[], filename: string, style: BoxStyle = 'kind'): Promise<void> {
   const image = await loadImage(page.image)
   const canvas = document.createElement('canvas')
   canvas.width = page.width_px
   canvas.height = page.height_px
   const ctx = context(canvas)
   ctx.drawImage(image, 0, 0, page.width_px, page.height_px)
-  drawBoxes(ctx, boxes, 0, 0, page.width_px, page.height_px)
+  drawBoxes(ctx, boxes, 0, 0, page.width_px, page.height_px, style)
   await download(canvas, filename)
 }
 

@@ -1,7 +1,7 @@
 // Types and pure helpers for saved runs, documents, samples and parsers.
 // No network calls here (see libraryApi.ts), so `node --test` can load it.
-import { isPageable, type BoxLevel, type ParseResult } from './api.ts'
-import type { CompareEntry } from './boxes.ts'
+import { isPageable, type BoxKind, type BoxLevel, type ParseResult } from './api.ts'
+import { KIND_ORDER, type CompareEntry } from './boxes.ts'
 
 export type RunStatus = 'success' | 'failed' | 'timeout'
 
@@ -155,4 +155,20 @@ export function toCompareEntry(run: SavedRun, label: string): CompareEntry {
   const base = { key: `run-${run.id}`, parserId: run.parser_id, label }
   if (run.status === 'success') return { ...base, status: 'done', result: run as unknown as ParseResult }
   return { ...base, status: 'failed', error: run.error ?? 'This run failed.' }
+}
+
+export type AnnotatedOptions = {
+  format: 'zip' | 'pdf'
+  style: 'black' | 'kind'
+  level: BoxLevel | null
+  hidden: readonly BoxKind[]
+}
+
+/** Query for /api/runs/{id}/annotated: keys in a fixed order, hidden kinds in KIND_ORDER. */
+export function annotatedQuery(opts: AnnotatedOptions): string {
+  const parts = [`format=${opts.format}`, `style=${opts.style}`]
+  if (opts.level) parts.push(`level=${opts.level}`)
+  const hidden = KIND_ORDER.filter((kind) => opts.hidden.includes(kind))
+  if (hidden.length) parts.push(`hide=${hidden.join(',')}`)
+  return parts.join('&')
 }

@@ -166,6 +166,9 @@ function ParserCard({
             note={result.boxes_note}
             page={page}
             onPageChange={onPageChange}
+            runId={typeof runId === 'number' ? runId : null}
+            totalPages={pages.page_count}
+            downloadName={`${result.filename.replace(/\.[^.]+$/, '')}-${result.parser_id}`}
           />
         )}
         {result && pageable && !pages && <div className="h-40 animate-pulse rounded-xl bg-slate-100" />}
