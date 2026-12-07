@@ -1,4 +1,3 @@
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -175,11 +174,8 @@ async def parse_document(
             output, elapsed_seconds = await run_in_threadpool(
                 parser_runs.run_parser, parser_id, temp_path
             )
-        except subprocess.TimeoutExpired:
-            raise HTTPException(
-                status_code=504,
-                detail="Parser timed out while processing the document.",
-            )
+        except parser_runs.ParserTimeout as exc:
+            raise HTTPException(status_code=504, detail=str(exc)) from None
         except HTTPException:
             raise
         except Exception as exc:

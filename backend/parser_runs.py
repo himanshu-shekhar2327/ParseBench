@@ -5,12 +5,14 @@ them runs at a time (LOCAL_PARSER_LOCK). Their latency is measured inside the
 lock, so time spent waiting for the other parser is never counted. Cloud
 parsers don't take the lock.
 
-Loaded models are kept for the life of the process: the first run of a local
-parser includes model loading and is reported with ``cold_start=True``.
+Loaded models are kept for the life of the process: a run that includes model
+loading is reported with ``cold_start=True``. LiteParse runs in a one-worker
+pool with a hard deadline, so a stuck parse is killed and frees the lock.
 """
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import os
 import threading
@@ -32,8 +34,14 @@ from backend.boxes import (
 LOCAL_PARSERS = {"liteparse", "docling"}
 LOCAL_PARSER_LOCK = threading.Lock()
 
+LITEPARSE_TIMEOUT_SECONDS = 600
+
 LLAMAPARSE_TIER = "fast"
 LLAMAPARSE_NO_BOXES_NOTE = f"LlamaParse returned no item boxes at the '{LLAMAPARSE_TIER}' tier."
+
+
+class ParserTimeout(Exception):
+    """A parser ran past its deadline and was stopped."""
 
 
 class ParseOutput(TypedDict):
@@ -58,6 +66,23 @@ def _cached(name: str, factory: Callable[[], object]) -> tuple[object, bool]:
         return instance, True
 
 
+def close_parsers() -> None:
+    """Shut down cached parsers that hold resources (LiteParse's worker pool).
+
+    Runs at interpreter exit: left to garbage collection during shutdown, the
+    pool's pipes can't be closed and Python aborts with a core dump.
+    """
+    with _instances_lock:
+        instances = list(_instances.values())
+    for instance in instances:
+        close = getattr(instance, "close", None)
+        if callable(close):
+            close()
+
+
+atexit.register(close_parsers)
+
+
 def _new_liteparse():
     from liteparse import LiteParse
 
@@ -66,6 +91,8 @@ def _new_liteparse():
         quiet=True,
         extract_blocks=True,
         emit_word_boxes=True,
+        pool_size=1,
+        parse_timeout=LITEPARSE_TIMEOUT_SECONDS,
     )
 
 
@@ -76,8 +103,14 @@ def _new_docling():
 
 
 def parse_with_liteparse(file_path: Path) -> ParseOutput:
+    from liteparse import ParseTimeoutError
+
     parser, cold_start = _cached("liteparse", _new_liteparse)
-    result = parser.parse(file_path)
+    try:
+        result = parser.parse(file_path)
+    except ParseTimeoutError:
+        minutes = LITEPARSE_TIMEOUT_SECONDS // 60
+        raise ParserTimeout(f"LiteParse took longer than {minutes} minutes and was stopped.") from None
     return {
         "markdown": result.text or "",
         "boxes": boxes_from_liteparse(result),
@@ -87,9 +120,19 @@ def parse_with_liteparse(file_path: Path) -> ParseOutput:
     }
 
 
+def _loaded_pipelines(converter) -> int | None:
+    pipelines = getattr(converter, "initialized_pipelines", None)
+    return None if pipelines is None else len(pipelines)
+
+
 def parse_with_docling(file_path: Path) -> ParseOutput:
-    converter, cold_start = _cached("docling", _new_docling)
+    # Docling loads a pipeline (and its models) per file format inside the
+    # first convert() for that format, so a run is cold when it adds one.
+    converter, created_now = _cached("docling", _new_docling)
+    before = _loaded_pipelines(converter)
     document = converter.convert(file_path).document
+    after = _loaded_pipelines(converter)
+    cold_start = created_now if before is None or after is None else after > before
     return {
         "markdown": document.export_to_markdown(),
         "boxes": boxes_from_docling(document),

@@ -63,6 +63,14 @@ class ParseEndpointTests(unittest.TestCase):
         self.assertEqual(r.status_code, 502)
         self.assertEqual(r.json()["detail"], "RuntimeError: boom")
 
+    def test_parser_timeout_maps_to_504(self):
+        def stuck(path):
+            raise parser_runs.ParserTimeout("LiteParse took longer than 10 minutes and was stopped.")
+        with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, {"liteparse": stuck}):
+            r = self.client.post("/api/parse/liteparse", files={"file": ("a.pdf", PDF, "application/pdf")})
+        self.assertEqual(r.status_code, 504)
+        self.assertEqual(r.json()["detail"], "LiteParse took longer than 10 minutes and was stopped.")
+
 
 class PagesEndpointTests(unittest.TestCase):
     def setUp(self):
