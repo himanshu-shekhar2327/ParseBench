@@ -16,7 +16,7 @@ import {
 } from './lib/api'
 import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel } from './lib/boxes'
 import { formatBytes } from './lib/format'
-import { PARSERS } from './lib/parsers'
+import { PARSERS, defaultCompareSelection, type ParserId } from './lib/parsers'
 
 type OutputFormat = 'json' | 'markdown' | 'text' | 'table'
 
@@ -134,6 +134,8 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [activeNav, setActiveNav] = useState('Benchmark')
+  // Compare's parser choice lives here so it survives page switches; local parsers only at first.
+  const [compareSelection, setCompareSelection] = useState<Set<ParserId>>(defaultCompareSelection)
   const [previewTab, setPreviewTab] = useState('output')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -317,7 +319,14 @@ export default function App() {
           {/* Always mounted, only hidden: leaving Compare mid-run keeps its
               results and lets the run finish instead of losing paid results. */}
           <div hidden={activeNav !== 'Compare'}>
-            <CompareView file={file} onSelectFile={selectFile} onClearFile={clearFile} />
+            <CompareView
+              file={file}
+              onSelectFile={selectFile}
+              onClearFile={clearFile}
+              selected={compareSelection}
+              onSelectedChange={setCompareSelection}
+              onOpenRun={() => setActiveNav('Runs history')}
+            />
           </div>
 
           {activeNav === 'Benchmark' ? (

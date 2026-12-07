@@ -1,172 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  Check, ChevronLeft, ChevronRight, Cloud, Columns2, Cpu, FileText,
-  ImageDown, Play, ScanSearch, TriangleAlert, Trophy, UploadCloud, Zap,
-} from 'lucide-react'
+import { Check, Cloud, Columns2, Cpu, Play, UploadCloud } from 'lucide-react'
 
-import BoxViewer from './BoxViewer'
+import ComparisonResults from './ComparisonResults'
 import FileDrop from './FileDrop'
-import { fetchPages, isPageable, parseFile, type PagesResult, type ParseResult } from '../lib/api'
-import {
-  BADGE_LABELS,
-  LEVEL_ORDER,
-  computeBadges,
-  countByLevel,
-  defaultLevel,
-  finestCount,
-  type Badge,
-  type CompareEntry,
-} from '../lib/boxes'
+import { fetchPages, isPageable, parseFile, type PagesResult } from '../lib/api'
+import type { CompareEntry } from '../lib/boxes'
 import { runCompare } from '../lib/compare'
-import { exportComparisonPng } from '../lib/exportImage'
-import { PARSERS, type ParserId, type ParserInfo } from '../lib/parsers'
+import { PARSERS, type ParserId } from '../lib/parsers'
 
 type CompareViewProps = {
   file: File | null
   onSelectFile: (file: File | undefined) => void
   onClearFile: () => void
+  /** Held by App so the choice survives page switches; starts local-only. */
+  selected: Set<ParserId>
+  onSelectedChange: (next: Set<ParserId>) => void
+  onOpenRun: (runId: number) => void
 }
 
 type Run = { id: number; file: File; parserIds: ParserId[] }
 
-const BADGE_ICONS: Record<Badge, typeof Zap> = {
-  fastest: Zap,
-  most_boxes: ScanSearch,
-  most_text: FileText,
-}
-
-function boxLevels(result: ParseResult): string {
-  const counts = countByLevel(result.boxes)
-  const parts = LEVEL_ORDER.filter((level) => counts[level]).map((level) => `${counts[level]!.toLocaleString()} ${level}`)
-  return parts.length ? parts.join(' · ') : 'None'
-}
-
-function stem(filename: string) {
-  return filename.replace(/\.[^.]+$/, '')
-}
-
-function BadgeChips({ badges }: { badges: Badge[] }) {
-  if (badges.length === 0) return null
-  return (
-    <div className="flex flex-wrap gap-1">
-      {badges.map((badge) => {
-        const Icon = BADGE_ICONS[badge]
-        return (
-          <span key={badge} className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200">
-            <Icon size={11} /> {BADGE_LABELS[badge]}
-          </span>
-        )
-      })}
-    </div>
-  )
-}
-
-function StatusChip({ entry }: { entry: CompareEntry }) {
-  switch (entry.status) {
-    case 'queued':
-      return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">Queued</span>
-    case 'running':
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-          <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" /> Running
-        </span>
-      )
-    case 'done':
-      return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700"><Check size={11} /> Done</span>
-    case 'failed':
-      return <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700"><TriangleAlert size={11} /> Failed</span>
-  }
-}
-
-function ParserCard({
-  info, entry, badges, pages, pageable, page, onPageChange,
-}: {
-  info: ParserInfo
-  entry: CompareEntry
-  badges: Badge[]
-  pages: PagesResult | null
-  pageable: boolean
-  page: number
-  onPageChange: (page: number) => void
-}) {
-  const result = entry.result
-
-  return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="h-1.5" style={{ backgroundColor: info.color }} />
-      <div className="flex flex-1 flex-col gap-3 p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl" style={{ backgroundColor: `${info.color}22`, color: info.chartColor }}>
-              {info.execution === 'local' ? <Cpu size={17} /> : <Cloud size={17} />}
-            </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">{info.name}</h3>
-              <p className="text-[10px] text-slate-500">{info.execution === 'local' ? 'Runs locally' : 'Cloud API'}</p>
-            </div>
-          </div>
-          <StatusChip entry={entry} />
-        </div>
-
-        <BadgeChips badges={badges} />
-
-        {result && (
-          <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Latency</div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-slate-900">{result.latency_seconds.toFixed(2)}s</div>
-              {result.cold_start && <div className="text-[10px] leading-3 text-amber-700">Includes model loading (first run)</div>}
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Boxes</div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-slate-900">{finestCount(result).count.toLocaleString()}</div>
-              {finestCount(result).level && <div className="text-[10px] leading-3 text-slate-500">{finestCount(result).level} level</div>}
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Characters</div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-slate-900">{result.output_characters.toLocaleString()}</div>
-            </div>
-          </div>
-        )}
-
-        {entry.status === 'failed' && (
-          <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs leading-5 text-rose-700">{entry.error}</p>
-        )}
-        {entry.status === 'queued' && (
-          <p className="text-xs text-slate-500">
-            {info.execution === 'local' ? 'Waiting for the other local parser: local parsers run one at a time.' : 'Starting…'}
-          </p>
-        )}
-        {entry.status === 'running' && <div className="h-40 animate-pulse rounded-xl bg-slate-100" />}
-
-        {result && pageable && pages && (
-          <BoxViewer
-            compact
-            pages={pages.pages}
-            boxes={result.boxes}
-            levels={result.box_levels}
-            note={result.boxes_note}
-            page={page}
-            onPageChange={onPageChange}
-          />
-        )}
-        {result && pageable && !pages && <div className="h-40 animate-pulse rounded-xl bg-slate-100" />}
-        {result && !pageable && <p className="text-xs text-slate-500">Bounding boxes need a PDF or image.</p>}
-      </div>
-    </article>
-  )
-}
-
-export default function CompareView({ file, onSelectFile, onClearFile }: CompareViewProps) {
-  const [selected, setSelected] = useState<Set<ParserId>>(() => new Set(PARSERS.map((p) => p.id)))
+export default function CompareView({ file, onSelectFile, onClearFile, selected, onSelectedChange, onOpenRun }: CompareViewProps) {
   const [run, setRun] = useState<Run | null>(null)
   const [entries, setEntries] = useState<Record<string, CompareEntry>>({})
   const [pages, setPages] = useState<{ file: File; result: PagesResult } | null>(null)
   const [pagesError, setPagesError] = useState('')
   const [running, setRunning] = useState(false)
-  const [page, setPage] = useState(1)
-  const [exporting, setExporting] = useState(false)
-  const [exportError, setExportError] = useState('')
 
   // The latest file, read by in-flight runs to drop results for an old file.
   const fileRef = useRef(file)
@@ -179,18 +38,15 @@ export default function CompareView({ file, onSelectFile, onClearFile }: Compare
   const currentPages = current && pages?.file === current.file ? pages.result : null
   const pageable = !!current && isPageable(current.file.name)
   const isRunning = running && !!current
-  const currentEntries = current ? current.parserIds.map((id) => entries[id]).filter(Boolean) : []
-  const badges = computeBadges(currentEntries)
-  const finished = currentEntries.filter((e) => e.status === 'done' && e.result)
-  const pageCount = currentPages?.pages.length ?? 0
+  const currentEntries: CompareEntry[] = current
+    ? current.parserIds.map((id) => entries[id] ?? { parserId: id, status: 'queued' })
+    : []
 
   function toggleParser(id: ParserId) {
-    setSelected((now) => {
-      const next = new Set(now)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    const next = new Set(selected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    onSelectedChange(next)
   }
 
   async function startRun() {
@@ -203,9 +59,7 @@ export default function CompareView({ file, onSelectFile, onClearFile }: Compare
 
     setRun({ id, file: runFile, parserIds: chosen.map((p) => p.id) })
     setEntries(Object.fromEntries(chosen.map((p) => [p.id, { parserId: p.id, status: 'queued' } as CompareEntry])))
-    setPage(1)
     setRunning(true)
-    setExportError('')
 
     if (isPageable(runFile.name) && pages?.file !== runFile) {
       setPagesError('')
@@ -232,40 +86,6 @@ export default function CompareView({ file, onSelectFile, onClearFile }: Compare
     )
 
     if (runIdRef.current === id) setRunning(false)
-  }
-
-  async function exportImage() {
-    if (!current || !currentPages) return
-    const pageImage = currentPages.pages.find((p) => p.page === page)
-    if (!pageImage) return
-
-    const panels = finished.map((entry) => {
-      const info = PARSERS.find((p) => p.id === entry.parserId)!
-      const result = entry.result!
-      const level = defaultLevel(result.box_levels)
-      const boxes = result.boxes.filter((b) => b.page === page && b.level === level)
-      return {
-        title: info.name,
-        subtitle: `${result.latency_seconds.toFixed(2)} s${result.cold_start ? ' (first run)' : ''} · ${boxes.length} ${level ?? ''} boxes on this page`,
-        color: info.color,
-        page: pageImage,
-        boxes,
-      }
-    })
-
-    setExporting(true)
-    setExportError('')
-    try {
-      await exportComparisonPng(
-        panels,
-        `ParseBench · ${current.file.name} · page ${page}`,
-        `${stem(current.file.name)}-comparison-page-${page}.png`,
-      )
-    } catch (e) {
-      setExportError(e instanceof Error ? e.message : 'Export failed.')
-    } finally {
-      setExporting(false)
-    }
   }
 
   return (
@@ -307,7 +127,7 @@ export default function CompareView({ file, onSelectFile, onClearFile }: Compare
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-50 text-violet-600"><Columns2 size={20} /></div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">Parsers to compare</h2>
-              <p className="mt-1 text-xs text-slate-500">Untick cloud parsers to avoid spending credits</p>
+              <p className="mt-1 text-xs text-slate-500">Cloud parsers use credits, so they start unticked</p>
             </div>
           </div>
           <div className="space-y-2.5">
@@ -343,91 +163,15 @@ export default function CompareView({ file, onSelectFile, onClearFile }: Compare
       </div>
 
       {current ? (
-        <section className="mt-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Results</h2>
-              <p className="mt-1 text-xs text-slate-500">{current.file.name}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {pageCount > 1 && (
-                <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5">
-                  <button aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronLeft size={15} /></button>
-                  <span className="px-1 text-[11px] font-semibold tabular-nums text-slate-700">Page {page} of {pageCount}</span>
-                  <button aria-label="Next page" disabled={page >= pageCount} onClick={() => setPage(page + 1)} className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronRight size={15} /></button>
-                </div>
-              )}
-              {pageable && (
-                <button
-                  onClick={exportImage}
-                  disabled={exporting || finished.length === 0 || !currentPages}
-                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-40"
-                >
-                  <ImageDown size={14} /> {exporting ? 'Exporting…' : 'Export comparison image'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {currentPages?.note && <p className="text-[11px] font-medium text-amber-700">{currentPages.note}</p>}
-          {pagesError && <p role="alert" className="text-xs text-rose-600">{pagesError}</p>}
-          {exportError && <p role="alert" className="text-xs text-rose-600">{exportError}</p>}
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            {current.parserIds.map((id) => (
-              <ParserCard
-                key={id}
-                info={PARSERS.find((p) => p.id === id)!}
-                entry={entries[id] ?? { parserId: id, status: 'queued' }}
-                badges={badges[id] ?? []}
-                pages={currentPages}
-                pageable={pageable}
-                page={page}
-                onPageChange={setPage}
-              />
-            ))}
-          </div>
-
-          {currentEntries.some((e) => e.status === 'done' || e.status === 'failed') && (
-            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
-                <Trophy size={16} className="text-amber-600" />
-                <h3 className="text-sm font-bold text-slate-900">Comparison</h3>
-              </div>
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <thead className="text-[10px] uppercase tracking-wider text-slate-400">
-                  <tr>
-                    {['Parser', 'Status', 'Latency', 'Boxes', 'Characters', 'Tables detected', 'Badges'].map((h) => (
-                      <th key={h} className="px-5 py-3 font-semibold">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {currentEntries.map((entry) => {
-                    const info = PARSERS.find((p) => p.id === entry.parserId)!
-                    const r = entry.result
-                    return (
-                      <tr key={entry.parserId} className="text-slate-700">
-                        <td className="px-5 py-3 font-semibold text-slate-900">
-                          <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: info.color }} />{info.name}</span>
-                        </td>
-                        <td className="px-5 py-3"><StatusChip entry={entry} /></td>
-                        <td className="px-5 py-3 tabular-nums">
-                          {r ? `${r.latency_seconds.toFixed(2)}s` : '—'}
-                          {r?.cold_start && <span className="ml-1 text-[10px] text-amber-700">(first run)</span>}
-                        </td>
-                        <td className="px-5 py-3 tabular-nums">{r ? boxLevels(r) : '—'}</td>
-                        <td className="px-5 py-3 tabular-nums">{r ? r.output_characters.toLocaleString() : '—'}</td>
-                        <td className="px-5 py-3 tabular-nums">{r ? (r.table_count ?? 'Not available') : '—'}</td>
-                        <td className="px-5 py-3"><BadgeChips badges={badges[entry.parserId] ?? []} /></td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+        <ComparisonResults
+          key={current.id}
+          title={current.file.name}
+          entries={currentEntries}
+          pages={currentPages}
+          pagesError={pagesError}
+          pageable={pageable}
+          onOpenRun={onOpenRun}
+        />
       ) : (
         <section className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-9 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-500"><Columns2 size={22} /></div>
