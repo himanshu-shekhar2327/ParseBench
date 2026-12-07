@@ -3,10 +3,17 @@ import { useEffect, useState } from 'react'
 import {
   Activity, BarChart3, BookOpen, Check, ChevronDown, Clock3,
   Code2, Copy, FileText, FolderOpen, Gauge, History, Layers3,
-  Menu, Play, Plus, Settings, ShieldCheck, UploadCloud, X,
+  Menu, Play, Plus, ScanSearch, Settings, ShieldCheck, Table2, UploadCloud, X,
 } from 'lucide-react'
 
-import { API, type BenchmarkSummary, type ParseResult } from './lib/api'
+import BoxViewer from './components/BoxViewer'
+import FileDrop from './components/FileDrop'
+import {
+  API, fetchPages, isPageable, parseFile,
+  type BenchmarkSummary, type PagesResult, type ParseResult,
+} from './lib/api'
+import { LEVEL_ORDER, countByLevel } from './lib/boxes'
+import { formatBytes } from './lib/format'
 import { PARSERS } from './lib/parsers'
 
 type OutputFormat = 'json' | 'markdown' | 'text' | 'table'
@@ -75,10 +82,10 @@ const nav = [
   { name: 'Parsers', icon: Layers3 },
 ]
 
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+function boxSummary(result: ParseResult): string {
+  const counts = countByLevel(result.boxes)
+  const parts = LEVEL_ORDER.filter((level) => counts[level]).map((level) => `${counts[level]!.toLocaleString()} ${level}`)
+  return parts.length ? parts.join(' · ') : result.boxes_note || 'No boxes returned'
 }
 
 export default function App() {
@@ -124,16 +131,43 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [activeNav, setActiveNav] = useState('Benchmark')
-  const [dragging, setDragging] = useState(false)
   const [previewTab, setPreviewTab] = useState('output')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [copied, setCopied] = useState(false)
+  // Page images are rendered once per selected file and reused for every parser.
+  const [pages, setPages] = useState<{ file: File; result: PagesResult } | null>(null)
+  const [pagesLoading, setPagesLoading] = useState(false)
+  const [pagesError, setPagesError] = useState('')
 
   function selectFile(next: File | undefined) {
     if (!next) return
     setFile(next)
     setResult(null)
     setError('')
+    setPages(null)
+    setPagesError('')
+  }
+
+  function clearFile() {
+    setFile(null)
+    setResult(null)
+    setError('')
+    setPages(null)
+    setPagesError('')
+  }
+
+  async function loadPages(target: File) {
+    if (!isPageable(target.name) || pages?.file === target) return
+    setPagesLoading(true)
+    setPagesError('')
+    try {
+      const rendered = await fetchPages(target)
+      setPages({ file: target, result: rendered })
+    } catch (e) {
+      setPagesError(e instanceof Error ? e.message : 'Could not render the document pages.')
+    } finally {
+      setPagesLoading(false)
+    }
   }
 
   async function runParser() {
@@ -147,21 +181,8 @@ export default function App() {
     setResult(null)
 
     try {
-      const body = new FormData()
-      body.append('file', file)
-
-      const response = await fetch(`${API}/api/parse/${parser}`, {
-        method: 'POST',
-        body,
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Parsing failed. Check the backend logs.')
-      }
-
-      setResult(data as ParseResult)
+      setResult(await parseFile(parser, file))
+      void loadPages(file)
     } catch (e) {
       setError(
         e instanceof Error
@@ -392,29 +413,7 @@ export default function App() {
                     <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-500">MAX 20 MB</span>
                   </div>
 
-                  <label
-                    onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={(e) => { e.preventDefault(); setDragging(false); selectFile(e.dataTransfer.files[0]) }}
-                    className={`flex min-h-[205px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-5 py-8 text-center transition ${dragging ? 'border-indigo-500 bg-indigo-50' : 'border-slate-300 bg-slate-50/70 hover:border-indigo-400 hover:bg-indigo-50/40'}`}
-                  >
-                    <input type="file" className="hidden" accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" onChange={(e) => selectFile(e.target.files?.[0])} />
-                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-indigo-600 shadow-sm ring-1 ring-slate-200/80"><UploadCloud size={23} /></div>
-                    <div className="text-sm font-semibold text-slate-800">{file ? file.name : 'Drop your file here, or browse'}</div>
-                    <p className="mt-2 text-xs text-slate-500">{file ? `${formatBytes(file.size)} · Ready to parse` : 'PDF, DOCX, XLSX, PPTX, PNG, JPG and more'}</p>
-                    <span className="mt-4 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Browse files</span>
-                  </label>
-
-                  {file && (
-                    <div className="mt-3 flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600"><FileText size={18} /></div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-slate-800">{file.name}</div>
-                        <div className="mt-1 text-[10px] text-slate-500">{formatBytes(file.size)}</div>
-                      </div>
-                      <button aria-label="Remove file" onClick={() => { setFile(null); setResult(null); setError('') }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={16} /></button>
-                    </div>
-                  )}
+                  <FileDrop file={file} onSelect={selectFile} onClear={clearFile} />
 
                   <div className="mt-6 border-t border-slate-100 pt-5">
                     <div className="mb-3 text-xs font-bold text-slate-800">Document type</div>
@@ -540,16 +539,47 @@ export default function App() {
 
                     <div className="mb-4 flex gap-5 border-b border-slate-200">
                       <button onClick={() => setPreviewTab('output')} className={`border-b-2 pb-3 text-xs font-semibold ${previewTab === 'output' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>Parsed output</button>
-                      <button onClick={() => setPreviewTab('preview')} className={`border-b-2 pb-3 text-xs font-semibold ${previewTab === 'preview' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>Document preview</button>
+                      <button onClick={() => setPreviewTab('preview')} className={`inline-flex items-center gap-1.5 border-b-2 pb-3 text-xs font-semibold ${previewTab === 'preview' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>
+                        <ScanSearch size={14} /> Bounding boxes
+                        {result.boxes.length > 0 && (
+                          <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">{result.boxes.length.toLocaleString()}</span>
+                        )}
+                      </button>
                     </div>
 
                     {previewTab === 'output' ? (
                       <pre className="max-h-[430px] min-h-[200px] overflow-auto whitespace-pre-wrap rounded-xl bg-[#111827] p-5 font-mono text-xs leading-6 text-slate-200">{getOutputForFormat(outputFormat, result.output_markdown, result.filename)}</pre>
-                    ) : (
+                    ) : !isPageable(result.filename) ? (
                       <div className="flex min-h-[200px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-8 text-center">
                         <FileText size={35} className="text-indigo-400" />
                         <p className="mt-3 text-sm font-semibold text-slate-800">{result.filename}</p>
-                        <p className="mt-2 text-xs text-slate-500">Preview is not rendered in this version. The original file is available in your browser upload.</p>
+                        <p className="mt-2 text-xs text-slate-500">Bounding boxes need a PDF or image.</p>
+                      </div>
+                    ) : pages && pages.file === file ? (
+                      <div className="space-y-2">
+                        {pages.result.note && <p className="text-[11px] font-medium text-amber-700">{pages.result.note}</p>}
+                        <BoxViewer
+                          key={`${result.parser_id}:${result.filename}`}
+                          pages={pages.result.pages}
+                          boxes={result.boxes}
+                          levels={result.box_levels}
+                          note={result.boxes_note}
+                          downloadName={`${result.filename.replace(/\.[^.]+$/, '')}-${result.parser_id}`}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-8 text-center">
+                        {pagesError ? (
+                          <>
+                            <p className="text-xs font-medium text-rose-600">{pagesError}</p>
+                            <button onClick={() => file && void loadPages(file)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Try again</button>
+                          </>
+                        ) : (
+                          <>
+                            <span className={`h-6 w-6 rounded-full border-2 border-indigo-200 border-t-indigo-600 ${pagesLoading ? 'animate-spin' : ''}`} />
+                            <p className="text-xs text-slate-500">Rendering pages…</p>
+                          </>
+                        )}
                       </div>
                     )}
                   </section>
@@ -559,9 +589,11 @@ export default function App() {
                       <h2 className="text-base font-bold text-slate-900">Performance metrics</h2>
                       <p className="mt-1 text-xs text-slate-500">Measured from the completed API run. Accuracy and confidence require a separate ground-truth evaluation.</p>
                     </div>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {[
-                        { label: 'Processing time', value: `${result.latency_seconds.toFixed(2)}s`, note: 'End-to-end API timing', icon: Clock3, color: 'text-indigo-600', bg: 'bg-indigo-50' },
+                        { label: 'Processing time', value: `${result.latency_seconds.toFixed(2)}s`, note: result.cold_start ? 'Includes model loading (first run)' : 'End-to-end API timing', icon: Clock3, color: 'text-indigo-600', bg: 'bg-indigo-50' },
+                        { label: 'Boxes found', value: result.boxes.length.toLocaleString(), note: boxSummary(result), icon: ScanSearch, color: 'text-sky-600', bg: 'bg-sky-50' },
+                        { label: 'Tables detected', value: result.table_count == null ? 'Not available' : String(result.table_count), note: 'From the parser\'s structured output', icon: Table2, color: 'text-teal-600', bg: 'bg-teal-50' },
                         { label: 'Output size', value: formatBytes(result.output_bytes), note: `${result.output_characters.toLocaleString()} characters`, icon: FileText, color: 'text-emerald-600', bg: 'bg-emerald-50' },
                         { label: 'Input size', value: formatBytes(result.input_bytes), note: result.format.toUpperCase() + ' document', icon: Gauge, color: 'text-amber-600', bg: 'bg-amber-50' },
                         { label: 'Parser status', value: result.status === 'success' ? 'Success' : result.status, note: result.parser_name, icon: ShieldCheck, color: 'text-violet-600', bg: 'bg-violet-50' },
