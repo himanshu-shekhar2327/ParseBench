@@ -118,3 +118,12 @@ test('entryRunId covers done and failed entries', () => {
   assert.equal(entryRunId({ parserId: 'azure', status: 'failed', error: 'x' }), undefined)
   assert.equal(entryRunId({ parserId: 'azure', status: 'running' }), undefined)
 })
+
+test('a saved partial run loads as a finished card', () => {
+  const note = 'Docling stopped at the 10-minute limit after 6 of 40 pages. The output covers those pages only.'
+  const entry = toCompareEntry(saved(9, { status: 'partial', error: note }), 'x')
+  assert.equal(entry.status, 'done')
+  assert.equal(entry.result?.status, 'partial')
+  assert.equal(entry.result?.error, note)
+  assert.equal(entry.result?.output_markdown, '# Hi')
+})

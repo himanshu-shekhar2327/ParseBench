@@ -80,10 +80,11 @@ function ParserDots({ parserIds }: { parserIds: readonly string[] }) {
 
 const STATUS_STYLE = {
   success: 'bg-emerald-50 text-emerald-700',
+  partial: 'bg-amber-50 text-amber-700',
   failed: 'bg-rose-50 text-rose-700',
   timeout: 'bg-amber-50 text-amber-700',
 } as const
-const STATUS_LABEL = { success: 'Success', failed: 'Failed', timeout: 'Timed out' } as const
+const STATUS_LABEL = { success: 'Success', partial: 'Partial', failed: 'Failed', timeout: 'Timed out' } as const
 
 type DetailProps = {
   documentId: string

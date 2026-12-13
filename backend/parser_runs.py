@@ -6,8 +6,13 @@ lock, so time spent waiting for the other parser is never counted. Cloud
 parsers don't take the lock.
 
 Loaded models are kept for the life of the process: a run that includes model
-loading is reported with ``cold_start=True``. LiteParse runs in a one-worker
+loading is reported with ``cold_start=True``.
+
+Every parser stops at PARSE_TIME_LIMIT_SECONDS. LiteParse runs in a one-worker
 pool with a hard deadline, so a stuck parse is killed and frees the lock.
+Docling stops between page batches and keeps the pages it finished (the run
+is then "partial"). For the cloud parsers ParseBench stops waiting; the job
+may still finish on the provider's side.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -34,7 +40,8 @@ from backend.boxes import (
 LOCAL_PARSERS = {"liteparse", "docling"}
 LOCAL_PARSER_LOCK = threading.Lock()
 
-LITEPARSE_TIMEOUT_SECONDS = 600
+PARSE_TIME_LIMIT_SECONDS = 600
+_LIMIT_MINUTES = PARSE_TIME_LIMIT_SECONDS // 60
 
 LLAMAPARSE_TIER = "fast"
 LLAMAPARSE_NO_BOXES_NOTE = f"LlamaParse returned no item boxes at the '{LLAMAPARSE_TIER}' tier."
@@ -50,6 +57,8 @@ class ParseOutput(TypedDict):
     table_count: int | None
     boxes_note: str | None
     cold_start: bool
+    #: Set when the parser stopped at the time limit and kept what it finished.
+    partial_note: str | None
 
 
 _instances: dict[str, object] = {}
@@ -92,14 +101,24 @@ def _new_liteparse():
         extract_blocks=True,
         emit_word_boxes=True,
         pool_size=1,
-        parse_timeout=LITEPARSE_TIMEOUT_SECONDS,
+        parse_timeout=PARSE_TIME_LIMIT_SECONDS,
     )
 
 
 def _new_docling():
-    from docling.document_converter import DocumentConverter
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import ThreadedPdfPipelineOptions
+    from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
 
-    return DocumentConverter()
+    # PDFs and images go through Docling's PDF pipeline, the only one with a
+    # time limit; ThreadedPdfPipelineOptions() is that pipeline's own default.
+    def options():
+        return ThreadedPdfPipelineOptions(document_timeout=PARSE_TIME_LIMIT_SECONDS)
+
+    return DocumentConverter(format_options={
+        InputFormat.PDF: PdfFormatOption(pipeline_options=options()),
+        InputFormat.IMAGE: ImageFormatOption(pipeline_options=options()),
+    })
 
 
 def parse_with_liteparse(file_path: Path) -> ParseOutput:
@@ -109,14 +128,14 @@ def parse_with_liteparse(file_path: Path) -> ParseOutput:
     try:
         result = parser.parse(file_path)
     except ParseTimeoutError:
-        minutes = LITEPARSE_TIMEOUT_SECONDS // 60
-        raise ParserTimeout(f"LiteParse took longer than {minutes} minutes and was stopped.") from None
+        raise ParserTimeout(f"LiteParse took longer than {_LIMIT_MINUTES} minutes and was stopped.") from None
     return {
         "markdown": result.text or "",
         "boxes": boxes_from_liteparse(result),
         "table_count": liteparse_table_count(result),
         "boxes_note": None,
         "cold_start": cold_start,
+        "partial_note": None,
     }
 
 
@@ -125,37 +144,82 @@ def _loaded_pipelines(converter) -> int | None:
     return None if pipelines is None else len(pipelines)
 
 
+_PAGES_DONE = re.compile(r"processed (\d+)/(\d+) pages", re.IGNORECASE)
+
+
+def _is_timeout(error) -> bool:
+    category = getattr(error, "category", None)
+    return str(getattr(category, "value", category)).lower() == "timeout"
+
+
+def _docling_partial_note(conversion) -> str | None:
+    """The note for a conversion Docling stopped at its time limit, else None.
+
+    When the page loop runs out of time, Docling adds one "timeout" error per
+    unfinished page (with its page number) and then a summary saying how many
+    pages it processed. A timeout with neither (the reading-order step running
+    late after every page was done) leaves the output complete, so it is not
+    a partial run; nor is a summary that counts every page.
+    """
+    timeouts = [error for error in getattr(conversion, "errors", None) or [] if _is_timeout(error)]
+    for error in timeouts:
+        counts = _PAGES_DONE.search(getattr(error, "error_message", "") or "")
+        if counts:
+            done, total = (int(number) for number in counts.groups())
+            if done >= total:
+                return None
+            return (f"Docling stopped at the {_LIMIT_MINUTES}-minute limit after {done} of {total} pages. "
+                    "The output covers those pages only.")
+    if any(getattr(error, "page_no", None) is not None for error in timeouts):
+        return (f"Docling stopped at the {_LIMIT_MINUTES}-minute limit. "
+                "The output covers only the pages it finished.")
+    return None
+
+
 def parse_with_docling(file_path: Path) -> ParseOutput:
     # Docling loads a pipeline (and its models) per file format inside the
     # first convert() for that format, so a run is cold when it adds one.
     converter, created_now = _cached("docling", _new_docling)
     before = _loaded_pipelines(converter)
-    document = converter.convert(file_path).document
+    conversion = converter.convert(file_path)
     after = _loaded_pipelines(converter)
     cold_start = created_now if before is None or after is None else after > before
+    document = conversion.document
     return {
         "markdown": document.export_to_markdown(),
         "boxes": boxes_from_docling(document),
         "table_count": docling_table_count(document),
         "boxes_note": None,
         "cold_start": cold_start,
+        "partial_note": _docling_partial_note(conversion),
     }
 
 
+def _cloud_timeout(name: str, where: str) -> ParserTimeout:
+    return ParserTimeout(
+        f"{name} took longer than {_LIMIT_MINUTES} minutes, so ParseBench stopped waiting. "
+        f"The job may still finish, and be billed, in {where}."
+    )
+
+
 def parse_with_llamaparse(file_path: Path) -> ParseOutput:
-    from llama_cloud import LlamaCloud
+    from llama_cloud import LlamaCloud, PollingTimeoutError
 
     if not os.environ.get("LLAMA_CLOUD_API_KEY"):
         raise RuntimeError("LlamaParse is not configured on the server.")
 
     client = LlamaCloud()
     uploaded = client.files.create(file=str(file_path), purpose="parse")
-    result = client.parsing.parse(
-        file_id=uploaded.id,
-        tier=LLAMAPARSE_TIER,
-        version="latest",
-        expand=["markdown", "items"],
-    )
+    try:
+        result = client.parsing.parse(
+            file_id=uploaded.id,
+            tier=LLAMAPARSE_TIER,
+            version="latest",
+            expand=["markdown", "items"],
+            timeout=PARSE_TIME_LIMIT_SECONDS,
+        )
+    except PollingTimeoutError:
+        raise _cloud_timeout("LlamaParse", "LlamaCloud") from None
 
     pages = getattr(getattr(result, "markdown", None), "pages", None) or []
     page_texts = [
@@ -174,19 +238,24 @@ def parse_with_llamaparse(file_path: Path) -> ParseOutput:
         "table_count": llamaparse_table_count(result, markdown),
         "boxes_note": None if boxes else LLAMAPARSE_NO_BOXES_NOTE,
         "cold_start": False,
+        "partial_note": None,
     }
 
 
 def parse_with_azure(file_path: Path) -> ParseOutput:
     from parsers.azure_parser import analyze_layout
 
-    result = analyze_layout(file_path)
+    try:
+        result = analyze_layout(file_path, timeout=PARSE_TIME_LIMIT_SECONDS)
+    except TimeoutError:
+        raise _cloud_timeout("Azure Document Intelligence", "Azure") from None
     return {
         "markdown": result.content or "",
         "boxes": boxes_from_azure(result),
         "table_count": azure_table_count(result),
         "boxes_note": None,
         "cold_start": False,
+        "partial_note": None,
     }
 
 

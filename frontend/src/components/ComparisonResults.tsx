@@ -13,12 +13,16 @@ import {
   computeBadges,
   countByLevel,
   defaultLevel,
+  exportPanelSubtitle,
   finestCount,
+  isPartial,
   type Badge,
   type CompareEntry,
 } from '../lib/boxes'
+import { SLOW_PARSE_NOTE, SLOW_PARSE_SECONDS, formatElapsed } from '../lib/elapsed'
 import { exportComparisonPng } from '../lib/exportImage'
 import { PARSERS, type ParserInfo } from '../lib/parsers'
+import { useElapsedSeconds } from '../lib/useElapsed'
 
 type ComparisonResultsProps = {
   /** File name, shown in the header and the PNG footer. */
@@ -72,17 +76,33 @@ function BadgeChips({ badges }: { badges: Badge[] }) {
   )
 }
 
+function RunningChip({ startedAt }: { startedAt?: number }) {
+  const elapsed = useElapsedSeconds(startedAt)
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-indigo-700">
+      <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+      Running{startedAt ? ` ${formatElapsed(elapsed)}` : ''}
+    </span>
+  )
+}
+
+/** Shown on a card that has been running for SLOW_PARSE_SECONDS. */
+function SlowNote({ startedAt }: { startedAt?: number }) {
+  const elapsed = useElapsedSeconds(startedAt)
+  if (!startedAt || elapsed < SLOW_PARSE_SECONDS) return null
+  return <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">{SLOW_PARSE_NOTE}</p>
+}
+
 function StatusChip({ entry }: { entry: CompareEntry }) {
   switch (entry.status) {
     case 'queued':
       return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">Queued</span>
     case 'running':
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-          <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" /> Running
-        </span>
-      )
+      return <RunningChip startedAt={entry.startedAt} />
     case 'done':
+      if (entry.result && isPartial(entry.result)) {
+        return <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700"><TriangleAlert size={11} /> Partial</span>
+      }
       return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700"><Check size={11} /> Done</span>
     case 'failed':
       return <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700"><TriangleAlert size={11} /> Failed</span>
@@ -160,7 +180,11 @@ function ParserCard({
             {info.execution === 'local' ? 'Waiting for the other local parser: local parsers run one at a time.' : 'Starting…'}
           </p>
         )}
+        {entry.status === 'running' && <SlowNote startedAt={entry.startedAt} />}
         {entry.status === 'running' && <div className="h-40 animate-pulse rounded-xl bg-slate-100" />}
+        {result && isPartial(result) && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">{result.error}</p>
+        )}
 
         {result && pageable && pages && (
           <BoxViewer
@@ -209,7 +233,7 @@ export default function ComparisonResults({ title, entries, pages, pagesError, p
       const boxes = result.boxes.filter((b) => b.page === page && b.level === level)
       return {
         title: entry.label ? `${info.name} · ${entry.label}` : info.name,
-        subtitle: `${result.latency_seconds.toFixed(2)} s${result.cold_start ? ' (first run)' : ''} · ${boxes.length} ${level ?? ''} boxes on this page`,
+        subtitle: exportPanelSubtitle(result, boxes.length, level),
         color: info.color,
         page: pageImage,
         boxes,

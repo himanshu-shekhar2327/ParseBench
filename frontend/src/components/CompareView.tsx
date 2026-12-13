@@ -79,7 +79,7 @@ export default function CompareView({ file, onSelectFile, onClearFile, selected,
               ? { parserId, status: 'done', result: update.value }
               : update.status === 'failed'
                 ? { parserId, status: 'failed', error: update.error, runId: savedRunIdOf(update.cause) }
-                : { parserId, status: 'running' },
+                : { parserId, status: 'running', startedAt: Date.now() },
         }))
       },
       isCancelled,

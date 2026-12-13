@@ -6,12 +6,15 @@ from azure.ai.documentintelligence.models import AnalyzeResult, DocumentContentF
 from azure.core.credentials import AzureKeyCredential
 
 
-def analyze_layout(file_path: str | Path) -> AnalyzeResult:
+def analyze_layout(file_path: str | Path, timeout: float | None = None) -> AnalyzeResult:
     """Run Azure's prebuilt-layout model once, with Markdown output.
 
     The single result carries both the Markdown (``result.content``, tables
     included) and the layout (pages, lines, words, paragraphs, tables and
     figures with their bounding polygons), so no second paid call is needed.
+
+    With ``timeout`` (seconds), waits at most that long for Azure and raises
+    TimeoutError if the analysis has not finished; Azure keeps working on it.
     """
     endpoint = os.getenv("AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT")
     key = os.getenv("AZURE_DOCUMENT_INTELLIGENCE_KEY")
@@ -39,6 +42,11 @@ def analyze_layout(file_path: str | Path) -> AnalyzeResult:
             output_content_format=DocumentContentFormat.MARKDOWN,
         )
 
+    # Wait, then check, then read: reading first could return the unfinished
+    # (None) result of a job that completes between the read and the check.
+    poller.wait(timeout)
+    if not poller.done():
+        raise TimeoutError(f"Azure analysis did not finish within {timeout} seconds.")
     return poller.result()
 
 

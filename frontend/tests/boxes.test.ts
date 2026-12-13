@@ -4,10 +4,12 @@ import test from 'node:test'
 import type { Box, BoxKind, BoxLevel, ParseResult } from '../src/lib/api.ts'
 import {
   computeBadges,
+  exportPanelSubtitle,
   defaultLevel,
   finestCount,
   finestCountLabel,
   finestLevel,
+  isPartial,
   toPixelRect,
   visibleBoxes,
   type CompareEntry,
@@ -122,4 +124,28 @@ test('computeBadges keys by entry key', () => {
   assert.deepEqual(badges['run-2'], ['fastest', 'most_boxes', 'most_text'])
   assert.deepEqual(badges['run-1'], ['most_boxes', 'most_text'])
   assert.equal(badges.liteparse, undefined)
+})
+
+test('partial runs get no badges', () => {
+  const partial = { ...result(0.5, lines(50), 2000), status: 'partial' }
+  const entries: CompareEntry[] = [
+    done('A', partial),
+    done('B', result(2.0, lines(10), 500)),
+    done('C', result(1.0, blocks(3), 900)),
+  ]
+  assert.deepEqual(computeBadges(entries), { B: ['most_boxes'], C: ['fastest', 'most_text'] })
+  assert.deepEqual(computeBadges([done('A', partial), done('B', result(2.0, lines(10), 500))]), {})
+})
+
+test('isPartial is true only for the partial status', () => {
+  assert.equal(isPartial({ status: 'partial' }), true)
+  assert.equal(isPartial({ status: 'success' }), false)
+})
+
+test('exportPanelSubtitle marks a partial run in the shared image', () => {
+  assert.equal(exportPanelSubtitle(result(1.5, [], 0), 12, 'block'), '1.50 s · 12 block boxes on this page')
+  assert.equal(
+    exportPanelSubtitle({ ...result(600.2, [], 0), cold_start: true, status: 'partial' }, 3, 'block'),
+    '600.20 s (first run) · 3 block boxes on this page · partial: stopped at the time limit',
+  )
 })

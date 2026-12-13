@@ -294,14 +294,19 @@ async def parse_document(
             boxes_note = UNSUPPORTED_MESSAGE
 
         latency_seconds = round(elapsed_seconds, 4)
+        # A parser that stopped at the time limit but kept the pages it
+        # finished is "partial"; its note travels in the error field.
+        partial_note = output.get("partial_note")
+        status = "partial" if partial_note else "success"
         run_id, document_id = await run_in_threadpool(
             _save_run, temp_path, filename, extension, parser_id,
-            status="success", error=None, latency_seconds=latency_seconds,
+            status=status, error=partial_note, latency_seconds=latency_seconds,
             output=output, boxes=boxes, boxes_note=boxes_note,
         )
 
         return {
-            "status": "success",
+            "status": status,
+            "error": partial_note,
             "parser_id": parser_id,
             "parser_name": parser["name"],
             "filename": filename,

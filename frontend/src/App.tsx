@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import {
   Activity, BarChart3, BookOpen, Check, ChevronDown, Clock3,
   Code2, Columns2, Copy, FileText, FolderOpen, Gauge, History, Layers3,
-  Menu, Play, Plus, ScanSearch, Settings, ShieldCheck, Table2, UploadCloud, X,
+  Menu, Play, Plus, ScanSearch, Settings, ShieldCheck, Table2, TriangleAlert, UploadCloud, X,
 } from 'lucide-react'
 
 import BenchmarkCharts from './components/BenchmarkCharts'
@@ -17,9 +17,11 @@ import {
   API, ApiError, fetchPages, isPageable, parseFile, savedRunIdOf,
   type BenchmarkSummary, type PagesResult, type ParseResult,
 } from './lib/api'
-import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel } from './lib/boxes'
+import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel, isPartial } from './lib/boxes'
+import { SLOW_PARSE_NOTE, SLOW_PARSE_SECONDS, formatElapsed } from './lib/elapsed'
 import { formatBytes } from './lib/format'
 import { PARSERS, defaultCompareSelection, type ParserId } from './lib/parsers'
+import { useElapsedSeconds } from './lib/useElapsed'
 
 type OutputFormat = 'json' | 'markdown' | 'text' | 'table'
 
@@ -135,6 +137,8 @@ export default function App() {
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('markdown')
   const [result, setResult] = useState<ParseResult | null>(null)
   const [loading, setLoading] = useState(false)
+  const [parseStartedAt, setParseStartedAt] = useState<number | null>(null)
+  const parseElapsed = useElapsedSeconds(parseStartedAt)
   const [error, setError] = useState('')
   const [activeNav, setActiveNav] = useState('Benchmark')
   // Compare's parser choice lives here so it survives page switches; local parsers only at first.
@@ -210,6 +214,7 @@ export default function App() {
     }
 
     setLoading(true)
+    setParseStartedAt(Date.now())
     setError('')
     setErrorRunId(undefined)
     setResult(null)
@@ -231,6 +236,7 @@ export default function App() {
       }
     } finally {
       setLoading(false)
+      setParseStartedAt(null)
     }
   }
 
@@ -374,9 +380,15 @@ export default function App() {
                 </div>
                 <button onClick={runParser} disabled={loading || !file} className="inline-flex items-center justify-center gap-2 self-start rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto">
                   {loading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Play size={15} fill="currentColor" />}
-                  {loading ? 'Parsing document…' : 'Run parser'}
+                  {loading ? `Parsing… ${formatElapsed(parseElapsed)}` : 'Run parser'}
                 </button>
               </div>
+
+              {loading && parseElapsed >= SLOW_PARSE_SECONDS && (
+                <p role="status" className="mb-6 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                  <Clock3 size={16} className="mt-1 shrink-0" /> {SLOW_PARSE_NOTE}
+                </p>
+              )}
 
               <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <h2 className="text-base font-bold text-slate-900">Historical benchmark comparison</h2>
@@ -565,7 +577,11 @@ export default function App() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h2 className="text-sm font-bold text-slate-900">Parsed output</h2>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700"><Check size={11} /> Completed</span>
+                          {isPartial(result) ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700"><TriangleAlert size={11} /> Partial</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700"><Check size={11} /> Completed</span>
+                          )}
                         </div>
                         <p className="mt-1.5 text-xs text-slate-500">{result.filename} · {result.parser_name}</p>
                       </div>
@@ -597,6 +613,10 @@ export default function App() {
                         </button>
                       </div>
                     </div>
+
+                    {isPartial(result) && (
+                      <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">{result.error}</p>
+                    )}
 
                     <div className="mb-4 flex gap-5 border-b border-slate-200">
                       <button onClick={() => setPreviewTab('output')} className={`border-b-2 pb-3 text-xs font-semibold ${previewTab === 'output' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>Parsed output</button>
@@ -659,7 +679,7 @@ export default function App() {
                         { label: 'Tables detected', value: result.table_count == null ? 'Not available' : String(result.table_count), note: 'From the parser\'s structured output', icon: Table2, color: 'text-teal-600', bg: 'bg-teal-50' },
                         { label: 'Output size', value: formatBytes(result.output_bytes), note: `${result.output_characters.toLocaleString()} characters`, icon: FileText, color: 'text-emerald-600', bg: 'bg-emerald-50' },
                         { label: 'Input size', value: formatBytes(result.input_bytes), note: result.format.toUpperCase() + ' document', icon: Gauge, color: 'text-amber-600', bg: 'bg-amber-50' },
-                        { label: 'Parser status', value: result.status === 'success' ? 'Success' : result.status, note: result.parser_name, icon: ShieldCheck, color: 'text-violet-600', bg: 'bg-violet-50' },
+                        { label: 'Parser status', value: result.status === 'success' ? 'Success' : isPartial(result) ? 'Partial' : result.status, note: result.parser_name, icon: ShieldCheck, color: 'text-violet-600', bg: 'bg-violet-50' },
                       ].map((metric) => (
                         <div key={metric.label} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
                           <div className="flex items-center justify-between">

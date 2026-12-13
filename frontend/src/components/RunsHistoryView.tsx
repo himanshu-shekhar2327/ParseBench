@@ -24,6 +24,7 @@ const PAGE_SIZE = 50
 const STATUS_OPTIONS = [
   { value: '', label: 'All statuses' },
   { value: 'success', label: 'Success' },
+  { value: 'partial', label: 'Partial' },
   { value: 'failed', label: 'Failed' },
   { value: 'timeout', label: 'Timed out' },
 ]
@@ -35,6 +36,7 @@ function parserColor(parserId: string) {
 function StatusChip({ status }: { status: RunSummary['status'] }) {
   const styles = {
     success: ['bg-emerald-50 text-emerald-700', 'Success'],
+    partial: ['bg-amber-50 text-amber-700', 'Partial'],
     failed: ['bg-rose-50 text-rose-700', 'Failed'],
     timeout: ['bg-amber-50 text-amber-700', 'Timed out'],
   } as const

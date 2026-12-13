@@ -282,6 +282,21 @@ configuration must allow the frontend origin you use.
 Use documents you are authorized to process. Review extracted content
 before relying on it for business or financial decisions.
 
+### Time limits
+
+Every parser stops at **10 minutes**. While a parse runs, the Run button
+(and each Compare card) shows how long it has been running. After 2 minutes
+a note explains that scanned pages need OCR, which is slow on a CPU.
+
+-   **Docling** stops between page batches and keeps the pages it finished.
+    The run is saved as **Partial**, with a note such as "Docling stopped at
+    the 10-minute limit after 6 of 40 pages". Its output and boxes cover
+    those pages only, and it gets no Compare badges.
+-   **LiteParse** is stopped and the run is saved as **Timed out**.
+-   For **LlamaParse** and **Azure**, ParseBench stops waiting and saves the
+    run as **Timed out**. The job may still finish, and be billed, on the
+    provider's side.
+
 ## Bounding boxes and compare mode
 
 ### Bounding-box viewer
@@ -350,7 +365,7 @@ API endpoints used by these views:
 ## Runs history, documents and parsers
 
 Every parse you run from **Benchmark** or **Compare** is saved on this
-computer: successful, failed and timed-out runs alike, with the Markdown,
+computer: successful, partial, failed and timed-out runs alike, with the Markdown,
 bounding boxes, timing and a copy of the document. A request the backend
 rejects before parsing (unsupported format, empty or too-large file) is
 not saved. The same file uploaded twice is stored once.
@@ -535,14 +550,17 @@ make sure the backend CORS configuration allows that origin.
 
 ### A parser fails or appears to hang
 
-1.  Check the backend terminal for the actual exception or subprocess
+1.  Every parser stops at 10 minutes (see [Time limits](#time-limits)).
+    A run that stops there is saved as **Timed out** or, for Docling,
+    **Partial**.
+2.  Check the backend terminal for the actual exception or subprocess
     output.
-2.  Verify that the document is valid, supported, and below the upload
+3.  Verify that the document is valid, supported, and below the upload
     limit.
-3.  Confirm local parser packages and command-line tools are installed.
-4.  For cloud parsers, verify credentials, endpoint, network access,
+4.  Confirm local parser packages and command-line tools are installed.
+5.  For cloud parsers, verify credentials, endpoint, network access,
     quotas, service status, and billing configuration.
-5.  Do not assume a generic frontend error proves that the uploaded
+6.  Do not assume a generic frontend error proves that the uploaded
     document is corrupt; inspect the backend response and logs.
 
 ### Historical benchmark metrics fail to load

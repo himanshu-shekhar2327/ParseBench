@@ -100,19 +100,39 @@ export type CompareEntry = {
   label?: string
   parserId: string
   status: 'queued' | 'running' | 'done' | 'failed'
+  /** When the parse started (Date.now()), set while it runs. */
+  startedAt?: number
   result?: ParseResult
   error?: string
   /** A failed run's saved id; null when saving it failed (see savedRunIdOf). */
   runId?: number | null
 }
 
+/** A run that stopped at the time limit and kept only the pages it finished. */
+export function isPartial(result: Pick<ParseResult, 'status'>): boolean {
+  return result.status === 'partial'
+}
+
+/** The line under a parser's panel in the exported comparison image. */
+export function exportPanelSubtitle(
+  result: Pick<ParseResult, 'latency_seconds' | 'cold_start' | 'status'>,
+  boxesOnPage: number,
+  level: BoxLevel | null,
+): string {
+  const time = `${result.latency_seconds.toFixed(2)} s${result.cold_start ? ' (first run)' : ''}`
+  const subtitle = `${time} · ${boxesOnPage} ${level ?? ''} boxes on this page`
+  return isPartial(result) ? `${subtitle} · partial: stopped at the time limit` : subtitle
+}
+
 /**
  * Badges for finished parsers. Ties go to every tied parser; with fewer than
  * two successes nobody gets a badge; a "most" badge needs a value above 0.
+ * Partial runs stopped early, so they never get a badge.
  */
 export function computeBadges(entries: readonly CompareEntry[]): Record<string, Badge[]> {
   const finished = entries.filter(
-    (entry): entry is CompareEntry & { result: ParseResult } => entry.status === 'done' && !!entry.result,
+    (entry): entry is CompareEntry & { result: ParseResult } =>
+      entry.status === 'done' && !!entry.result && !isPartial(entry.result),
   )
   if (finished.length < 2) return {}
 

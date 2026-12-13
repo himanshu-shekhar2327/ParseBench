@@ -23,7 +23,13 @@ function stem(filename: string) {
   return filename.replace(/\.[^.]+$/, '')
 }
 
-const STATUS_LABEL = { success: 'Success', failed: 'Failed', timeout: 'Timed out' } as const
+const STATUS_LABEL = { success: 'Success', partial: 'Partial', failed: 'Failed', timeout: 'Timed out' } as const
+const STATUS_STYLE = {
+  success: 'bg-emerald-50 text-emerald-700',
+  partial: 'bg-amber-50 text-amber-700',
+  failed: 'bg-rose-50 text-rose-700',
+  timeout: 'bg-rose-50 text-rose-700',
+} as const
 
 /** One saved run: its metrics, Markdown and bounding boxes. Remount with a new key per run. */
 export default function RunDetail({ runId, onBack, onRunAgain, onOpenInCompare, onDeleted }: RunDetailProps) {
@@ -43,7 +49,7 @@ export default function RunDetail({ runId, onBack, onRunAgain, onOpenInCompare, 
       .then((loaded) => {
         if (cancelled) return
         setRun(loaded)
-        if (loaded.status === 'success' && isPageable(loaded.filename)) {
+        if ((loaded.status === 'success' || loaded.status === 'partial') && isPageable(loaded.filename)) {
           documentPages(loaded.document_id)
             .then((result) => { if (!cancelled) setPages(result) })
             .catch((e) => { if (!cancelled) setPagesError(e instanceof Error ? e.message : 'Could not render the pages.') })
@@ -146,7 +152,7 @@ export default function RunDetail({ runId, onBack, onRunAgain, onOpenInCompare, 
             {run.parser_name} · {formatRunTime(run.created_at, new Date())} · Run #{run.id}
           </div>
           <h1 className="mt-2 break-all text-2xl font-bold tracking-tight text-slate-950">{run.filename}</h1>
-          <span className={`mt-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${run.status === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+          <span className={`mt-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLE[run.status]}`}>
             {run.status === 'success' ? <Check size={11} /> : <TriangleAlert size={11} />} {STATUS_LABEL[run.status]}
           </span>
         </div>
@@ -165,10 +171,13 @@ export default function RunDetail({ runId, onBack, onRunAgain, onOpenInCompare, 
       <p className="mt-2 text-[11px] text-slate-400">Run again loads this document and parser on the Benchmark page; nothing runs until you click Run.</p>
       {actionError && <p role="alert" className="mt-3 text-xs text-rose-600">{actionError}</p>}
 
-      {run.status !== 'success' ? (
+      {run.status !== 'success' && run.status !== 'partial' ? (
         <p className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-700">{run.error}</p>
       ) : (
         <>
+          {run.status === 'partial' && (
+            <p role="status" className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">{run.error}</p>
+          )}
           <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {metrics.map((metric) => (
               <div key={metric.label} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">

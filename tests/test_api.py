@@ -19,13 +19,16 @@ PDF = pdf_bytes([(612, 792)])
 BLOCK = {"page": 1, "x0": 0.1, "y0": 0.1, "x1": 0.5, "y1": 0.2, "kind": "title", "level": "block", "text": "Hi"}
 LINE = {"page": 1, "x0": 0.1, "y0": 0.1, "x1": 0.5, "y1": 0.2, "kind": "text", "level": "line", "text": "Hi"}
 
+PARTIAL_NOTE = ("Docling stopped at the 10-minute limit after 6 of 40 pages. "
+                "The output covers those pages only.")
+
 OLD_FIELDS = ("status", "parser_id", "parser_name", "filename", "format", "input_bytes",
               "latency_seconds", "output_bytes", "output_characters", "output_markdown", "metrics_note")
 
 
 def fake_output(**overrides):
     output = {"markdown": "# Hi", "boxes": [BLOCK, LINE], "table_count": 1,
-              "boxes_note": None, "cold_start": True}
+              "boxes_note": None, "cold_start": True, "partial_note": None}
     output.update(overrides)
     return lambda path: dict(output)
 
@@ -182,6 +185,27 @@ class RunSavingTests(unittest.TestCase):
         r = self.post(fake=stuck)
         self.assertEqual(r.status_code, 504)
         self.assertEqual(history.get_run(r.json()["run_id"])["status"], "timeout")
+
+    def test_complete_run_is_success(self):
+        body = self.post().json()
+        self.assertEqual((body["status"], body["error"]), ("success", None))
+        self.assertEqual(history.get_run(body["run_id"])["status"], "success")
+
+    def test_partial_run_returns_200_with_note(self):
+        r = self.post("docling", fake=fake_output(partial_note=PARTIAL_NOTE))
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual((body["status"], body["error"]), ("partial", PARTIAL_NOTE))
+        self.assertEqual(body["output_markdown"], "# Hi")
+        self.assertEqual(body["boxes"], [BLOCK, LINE])
+
+    def test_partial_run_is_saved_with_output(self):
+        body = self.post("docling", fake=fake_output(partial_note=PARTIAL_NOTE)).json()
+        run = history.get_run(body["run_id"])
+        self.assertEqual((run["status"], run["error"]), ("partial", PARTIAL_NOTE))
+        self.assertEqual(run["output_markdown"], "# Hi")
+        self.assertEqual(run["boxes"], [BLOCK, LINE])
+        self.assertIsNotNone(run["latency_seconds"])
 
     def test_rejected_requests_are_not_saved(self):
         self.assertEqual(self.post("nope").status_code, 404)

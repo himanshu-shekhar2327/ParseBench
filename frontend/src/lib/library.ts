@@ -3,7 +3,7 @@
 import { isPageable, type BoxKind, type BoxLevel, type ParseResult } from './api.ts'
 import { KIND_ORDER, type CompareEntry } from './boxes.ts'
 
-export type RunStatus = 'success' | 'failed' | 'timeout'
+export type RunStatus = 'success' | 'partial' | 'failed' | 'timeout'
 
 export type RunSummary = {
   id: number
@@ -153,7 +153,10 @@ export function formatMatrix(
 /** A saved run as a comparison card entry, keyed by run so one parser can appear twice. */
 export function toCompareEntry(run: SavedRun, label: string): CompareEntry {
   const base = { key: `run-${run.id}`, parserId: run.parser_id, label }
-  if (run.status === 'success') return { ...base, status: 'done', result: run as unknown as ParseResult }
+  // A partial run kept its output (with its note in `error`), so it shows as a finished card.
+  if (run.status === 'success' || run.status === 'partial') {
+    return { ...base, status: 'done', result: run as unknown as ParseResult }
+  }
   return { ...base, status: 'failed', error: run.error ?? 'This run failed.', runId: run.id }
 }
 
