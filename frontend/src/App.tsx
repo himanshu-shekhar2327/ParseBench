@@ -2,11 +2,26 @@
 import { useEffect, useState } from 'react'
 import {
   Activity, BarChart3, BookOpen, Check, ChevronDown, Clock3,
-  Code2, Copy, FileText, FolderOpen, Gauge, History, Layers3,
-  Menu, Play, Plus, Settings, ShieldCheck, UploadCloud, X,
+  Code2, Columns2, Copy, FileText, FolderOpen, Gauge, History, Layers3,
+  Menu, Play, Plus, ScanSearch, Settings, ShieldCheck, Table2, TriangleAlert, UploadCloud, X,
 } from 'lucide-react'
 
-const API = 'http://127.0.0.1:8000'
+import BenchmarkCharts from './components/BenchmarkCharts'
+import BoxViewer from './components/BoxViewer'
+import CompareView from './components/CompareView'
+import DocumentsView from './components/DocumentsView'
+import FileDrop from './components/FileDrop'
+import ParsersView from './components/ParsersView'
+import RunsHistoryView from './components/RunsHistoryView'
+import {
+  API, ApiError, fetchPages, isPageable, parseFile, savedRunIdOf,
+  type BenchmarkSummary, type PagesResult, type ParseResult,
+} from './lib/api'
+import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel, isPartial } from './lib/boxes'
+import { SLOW_PARSE_NOTE, SLOW_PARSE_SECONDS, formatElapsed } from './lib/elapsed'
+import { formatBytes } from './lib/format'
+import { PARSERS, defaultCompareSelection, type ParserId } from './lib/parsers'
+import { useElapsedSeconds } from './lib/useElapsed'
 
 type OutputFormat = 'json' | 'markdown' | 'text' | 'table'
 
@@ -67,70 +82,18 @@ function getOutputForFormat(format: OutputFormat, markdown: string, filename: st
 }
 
 
-const parsers = [
-  { id: 'liteparse', name: 'LiteParse', detail: 'Fast local parsing', color: '#34d399' },
-  { id: 'docling', name: 'Docling', detail: 'Document understanding', color: '#60a5fa' },
-  { id: 'llamaparse', name: 'LlamaParse', detail: 'Cloud-based parsing', color: '#c084fc' },
-  { id: 'azure', name: 'Azure DI', detail: 'OCR and extraction', color: '#fbbf24' },
-]
-
 const nav = [
   { name: 'Benchmark', icon: BarChart3 },
+  { name: 'Compare', icon: Columns2 },
   { name: 'Runs history', icon: History },
   { name: 'Documents', icon: FolderOpen },
   { name: 'Parsers', icon: Layers3 },
 ]
 
-type BenchmarkMetric = {
-  parser_id: string
-  parser_name: string
-  execution: string
-  sample_size: number
-  successful_runs: number
-  failed_runs: number
-  unsupported_runs: number
-  failure_rate_percent: number | null
-  median_latency_seconds: number | null
-  p95_latency_seconds: number | null
-  field_accuracy_percent: number | null
-  field_correct: number | null
-  field_total: number | null
-  structure_accuracy_percent: number | null
-  structure_correct: number | null
-  structure_total: number | null
-  cost_per_1000_pages_usd: number | null
-  runs_locally: boolean
-  notes: string[]
-}
-
-type BenchmarkSummary = {
-  source: string
-  metrics: BenchmarkMetric[]
-  methodology: {
-    failure_rate: string
-    accuracy: string
-    cost: string
-  }
-}
-
-type ParseResult = {
-  status: string
-  parser_id: string
-  parser_name: string
-  filename: string
-  format: string
-  input_bytes: number
-  latency_seconds: number
-  output_bytes: number
-  output_characters: number
-  output_markdown: string
-  error?: string
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+function boxSummary(result: ParseResult): string {
+  const counts = countByLevel(result.boxes)
+  const parts = LEVEL_ORDER.filter((level) => counts[level]).map((level) => `${counts[level]!.toLocaleString()} ${level}`)
+  return parts.length ? parts.join(' · ') : result.boxes_note || 'No boxes returned'
 }
 
 export default function App() {
@@ -174,18 +137,74 @@ export default function App() {
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('markdown')
   const [result, setResult] = useState<ParseResult | null>(null)
   const [loading, setLoading] = useState(false)
+  const [parseStartedAt, setParseStartedAt] = useState<number | null>(null)
+  const parseElapsed = useElapsedSeconds(parseStartedAt)
   const [error, setError] = useState('')
   const [activeNav, setActiveNav] = useState('Benchmark')
-  const [dragging, setDragging] = useState(false)
+  // Compare's parser choice lives here so it survives page switches; local parsers only at first.
+  const [compareSelection, setCompareSelection] = useState<Set<ParserId>>(defaultCompareSelection)
   const [previewTab, setPreviewTab] = useState('output')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [copied, setCopied] = useState(false)
+  // Page images are rendered once per selected file and reused for every parser.
+  const [pages, setPages] = useState<{ file: File; result: PagesResult } | null>(null)
+  const [pagesLoading, setPagesLoading] = useState(false)
+  const [pagesError, setPagesError] = useState('')
+  // A failed Benchmark parse's saved run: its id, null when saving it failed,
+  // undefined when no run was due (see savedRunIdOf).
+  const [errorRunId, setErrorRunId] = useState<number | null | undefined>(undefined)
+  const [openRunId, setOpenRunId] = useState<number | null>(null)
 
   function selectFile(next: File | undefined) {
     if (!next) return
     setFile(next)
     setResult(null)
     setError('')
+    setErrorRunId(undefined)
+    setPages(null)
+    setPagesError('')
+  }
+
+  function clearFile() {
+    setFile(null)
+    setResult(null)
+    setError('')
+    setErrorRunId(undefined)
+    setPages(null)
+    setPagesError('')
+  }
+
+  function openRun(id: number) {
+    setOpenRunId(id)
+    setActiveNav('Runs history')
+  }
+
+  /** Load a document (and optionally a parser) on the Benchmark page. Nothing runs until Run is clicked. */
+  function openInBenchmark(next: File, parserId?: string) {
+    selectFile(next)
+    if (parserId && PARSERS.some((p) => p.id === parserId)) setParser(parserId)
+    setOpenRunId(null)
+    setActiveNav('Benchmark')
+  }
+
+  function openInCompare(next: File) {
+    selectFile(next)
+    setOpenRunId(null)
+    setActiveNav('Compare')
+  }
+
+  async function loadPages(target: File) {
+    if (!isPageable(target.name) || pages?.file === target) return
+    setPagesLoading(true)
+    setPagesError('')
+    try {
+      const rendered = await fetchPages(target)
+      setPages({ file: target, result: rendered })
+    } catch (e) {
+      setPagesError(e instanceof Error ? e.message : 'Could not render the document pages.')
+    } finally {
+      setPagesLoading(false)
+    }
   }
 
   async function runParser() {
@@ -195,33 +214,29 @@ export default function App() {
     }
 
     setLoading(true)
+    setParseStartedAt(Date.now())
     setError('')
+    setErrorRunId(undefined)
     setResult(null)
 
     try {
-      const body = new FormData()
-      body.append('file', file)
-
-      const response = await fetch(`${API}/api/parse/${parser}`, {
-        method: 'POST',
-        body,
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Parsing failed. Check the backend logs.')
-      }
-
-      setResult(data as ParseResult)
+      setResult(await parseFile(parser, file))
+      void loadPages(file)
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? `${e.message}. Ensure the FastAPI backend is running on port 8000.`
-          : 'Unable to reach the parser API.',
-      )
+      if (e instanceof ApiError) {
+        // The backend answered, so it is running; a saved failed run can be opened.
+        setError(e.message)
+        setErrorRunId(savedRunIdOf(e))
+      } else {
+        setError(
+          e instanceof Error
+            ? `${e.message}. Ensure the FastAPI backend is running on port 8000.`
+            : 'Unable to reach the parser API.',
+        )
+      }
     } finally {
       setLoading(false)
+      setParseStartedAt(null)
     }
   }
 
@@ -243,7 +258,7 @@ export default function App() {
   }
 }
 
-  const selectedParser = parsers.find((p) => p.id === parser)!
+  const selectedParser = PARSERS.find((p) => p.id === parser)!
 
   return (
     <div className="min-h-screen bg-[#f5f7fb] text-slate-900">
@@ -287,15 +302,13 @@ export default function App() {
             <button
               key={name}
               onClick={() => {
+                if (name === 'Runs history') setOpenRunId(null)
                 setActiveNav(name)
                 setMobileMenu(false)
               }}
               className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] transition ${activeNav === name ? 'bg-indigo-500/15 font-semibold text-indigo-300' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}
             >
               <Icon size={17} /> {name}
-              {name === 'Runs history' && result && (
-                <span className="ml-auto rounded-md bg-white/10 px-2 py-0.5 text-[10px]">1</span>
-              )}
             </button>
           ))}
         </nav>
@@ -342,6 +355,19 @@ export default function App() {
         </header>
 
         <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-8 sm:py-9">
+          {/* Always mounted, only hidden: leaving Compare mid-run keeps its
+              results and lets the run finish instead of losing paid results. */}
+          <div hidden={activeNav !== 'Compare'}>
+            <CompareView
+              file={file}
+              onSelectFile={selectFile}
+              onClearFile={clearFile}
+              selected={compareSelection}
+              onSelectedChange={setCompareSelection}
+              onOpenRun={openRun}
+            />
+          </div>
+
           {activeNav === 'Benchmark' ? (
             <>
               <div className="mb-8 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
@@ -354,9 +380,15 @@ export default function App() {
                 </div>
                 <button onClick={runParser} disabled={loading || !file} className="inline-flex items-center justify-center gap-2 self-start rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto">
                   {loading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Play size={15} fill="currentColor" />}
-                  {loading ? 'Parsing document…' : 'Run parser'}
+                  {loading ? `Parsing… ${formatElapsed(parseElapsed)}` : 'Run parser'}
                 </button>
               </div>
+
+              {loading && parseElapsed >= SLOW_PARSE_SECONDS && (
+                <p role="status" className="mb-6 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                  <Clock3 size={16} className="mt-1 shrink-0" /> {SLOW_PARSE_NOTE}
+                </p>
+              )}
 
               <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <h2 className="text-base font-bold text-slate-900">Historical benchmark comparison</h2>
@@ -369,6 +401,8 @@ export default function App() {
                 {benchmarkLoading && !benchmarkSummary && (
                   <p className="mt-3 text-xs text-slate-500">Loading benchmark metrics…</p>
                 )}
+
+                {benchmarkSummary && <BenchmarkCharts metrics={benchmarkSummary.metrics} />}
 
                 {benchmarkSummary && (
                   <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -444,29 +478,7 @@ export default function App() {
                     <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-500">MAX 20 MB</span>
                   </div>
 
-                  <label
-                    onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={(e) => { e.preventDefault(); setDragging(false); selectFile(e.dataTransfer.files[0]) }}
-                    className={`flex min-h-[205px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-5 py-8 text-center transition ${dragging ? 'border-indigo-500 bg-indigo-50' : 'border-slate-300 bg-slate-50/70 hover:border-indigo-400 hover:bg-indigo-50/40'}`}
-                  >
-                    <input type="file" className="hidden" accept=".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" onChange={(e) => selectFile(e.target.files?.[0])} />
-                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-indigo-600 shadow-sm ring-1 ring-slate-200/80"><UploadCloud size={23} /></div>
-                    <div className="text-sm font-semibold text-slate-800">{file ? file.name : 'Drop your file here, or browse'}</div>
-                    <p className="mt-2 text-xs text-slate-500">{file ? `${formatBytes(file.size)} · Ready to parse` : 'PDF, DOCX, XLSX, PPTX, PNG, JPG and more'}</p>
-                    <span className="mt-4 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Browse files</span>
-                  </label>
-
-                  {file && (
-                    <div className="mt-3 flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600"><FileText size={18} /></div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-slate-800">{file.name}</div>
-                        <div className="mt-1 text-[10px] text-slate-500">{formatBytes(file.size)}</div>
-                      </div>
-                      <button aria-label="Remove file" onClick={() => { setFile(null); setResult(null); setError('') }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={16} /></button>
-                    </div>
-                  )}
+                  <FileDrop file={file} onSelect={selectFile} onClear={clearFile} />
 
                   <div className="mt-6 border-t border-slate-100 pt-5">
                     <div className="mb-3 text-xs font-bold text-slate-800">Document type</div>
@@ -495,7 +507,7 @@ export default function App() {
                   </div>
 
                   <div className="space-y-2.5">
-                    {parsers.map((p) => (
+                    {PARSERS.map((p) => (
                       <button key={p.id} onClick={() => { setParser(p.id); setResult(null); setError('') }} className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left transition ${parser === p.id ? 'border-indigo-300 bg-indigo-50/70 ring-1 ring-indigo-100' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'}`}>
                         <div className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: `${p.color}18`, color: p.color }}><Layers3 size={18} /></div>
                         <div className="min-w-0 flex-1">
@@ -545,8 +557,16 @@ export default function App() {
               {error && (
                 <div role="alert" className="mt-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                   <X size={18} className="mt-0.5 shrink-0" />
-                  <div className="flex-1">{error}</div>
-                  <button aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button>
+                  <div className="flex-1">
+                    {error}
+                    {typeof errorRunId === 'number' && (
+                      <button onClick={() => openRun(errorRunId)} className="mt-1.5 block text-xs font-semibold text-red-800 underline underline-offset-2">Saved to history · View</button>
+                    )}
+                    {errorRunId === null && (
+                      <span className="mt-1.5 block text-xs font-medium text-amber-800">Not saved (history store error, see backend log)</span>
+                    )}
+                  </div>
+                  <button aria-label="Dismiss error" onClick={() => { setError(''); setErrorRunId(undefined) }}><X size={15} /></button>
                 </div>
               )}
 
@@ -557,7 +577,11 @@ export default function App() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h2 className="text-sm font-bold text-slate-900">Parsed output</h2>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700"><Check size={11} /> Completed</span>
+                          {isPartial(result) ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700"><TriangleAlert size={11} /> Partial</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700"><Check size={11} /> Completed</span>
+                          )}
                         </div>
                         <p className="mt-1.5 text-xs text-slate-500">{result.filename} · {result.parser_name}</p>
                       </div>
@@ -590,18 +614,55 @@ export default function App() {
                       </div>
                     </div>
 
+                    {isPartial(result) && (
+                      <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">{result.error}</p>
+                    )}
+
                     <div className="mb-4 flex gap-5 border-b border-slate-200">
                       <button onClick={() => setPreviewTab('output')} className={`border-b-2 pb-3 text-xs font-semibold ${previewTab === 'output' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>Parsed output</button>
-                      <button onClick={() => setPreviewTab('preview')} className={`border-b-2 pb-3 text-xs font-semibold ${previewTab === 'preview' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>Document preview</button>
+                      <button onClick={() => setPreviewTab('preview')} className={`inline-flex items-center gap-1.5 border-b-2 pb-3 text-xs font-semibold ${previewTab === 'preview' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-400'}`}>
+                        <ScanSearch size={14} /> Bounding boxes
+                        {finestCount(result).count > 0 && (
+                          <span title={finestCountLabel(result)} className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">{finestCount(result).count.toLocaleString()}</span>
+                        )}
+                      </button>
                     </div>
 
                     {previewTab === 'output' ? (
                       <pre className="max-h-[430px] min-h-[200px] overflow-auto whitespace-pre-wrap rounded-xl bg-[#111827] p-5 font-mono text-xs leading-6 text-slate-200">{getOutputForFormat(outputFormat, result.output_markdown, result.filename)}</pre>
-                    ) : (
+                    ) : !isPageable(result.filename) ? (
                       <div className="flex min-h-[200px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-8 text-center">
                         <FileText size={35} className="text-indigo-400" />
                         <p className="mt-3 text-sm font-semibold text-slate-800">{result.filename}</p>
-                        <p className="mt-2 text-xs text-slate-500">Preview is not rendered in this version. The original file is available in your browser upload.</p>
+                        <p className="mt-2 text-xs text-slate-500">Bounding boxes need a PDF or image.</p>
+                      </div>
+                    ) : pages && pages.file === file ? (
+                      <div className="space-y-2">
+                        {pages.result.note && <p className="text-[11px] font-medium text-amber-700">{pages.result.note}</p>}
+                        <BoxViewer
+                          key={`${result.parser_id}:${result.filename}`}
+                          pages={pages.result.pages}
+                          boxes={result.boxes}
+                          levels={result.box_levels}
+                          note={result.boxes_note}
+                          downloadName={`${result.filename.replace(/\.[^.]+$/, '')}-${result.parser_id}`}
+                          runId={typeof result.run_id === 'number' ? result.run_id : null}
+                          totalPages={pages.result.page_count}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-8 text-center">
+                        {pagesError ? (
+                          <>
+                            <p className="text-xs font-medium text-rose-600">{pagesError}</p>
+                            <button onClick={() => file && void loadPages(file)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Try again</button>
+                          </>
+                        ) : (
+                          <>
+                            <span className={`h-6 w-6 rounded-full border-2 border-indigo-200 border-t-indigo-600 ${pagesLoading ? 'animate-spin' : ''}`} />
+                            <p className="text-xs text-slate-500">Rendering pages…</p>
+                          </>
+                        )}
                       </div>
                     )}
                   </section>
@@ -611,12 +672,14 @@ export default function App() {
                       <h2 className="text-base font-bold text-slate-900">Performance metrics</h2>
                       <p className="mt-1 text-xs text-slate-500">Measured from the completed API run. Accuracy and confidence require a separate ground-truth evaluation.</p>
                     </div>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {[
-                        { label: 'Processing time', value: `${result.latency_seconds.toFixed(2)}s`, note: 'End-to-end API timing', icon: Clock3, color: 'text-indigo-600', bg: 'bg-indigo-50' },
+                        { label: 'Processing time', value: `${result.latency_seconds.toFixed(2)}s`, note: result.cold_start ? 'Includes model loading (first run)' : 'End-to-end API timing', icon: Clock3, color: 'text-indigo-600', bg: 'bg-indigo-50' },
+                        { label: 'Boxes found', value: finestCountLabel(result), note: boxSummary(result), icon: ScanSearch, color: 'text-sky-600', bg: 'bg-sky-50' },
+                        { label: 'Tables detected', value: result.table_count == null ? 'Not available' : String(result.table_count), note: 'From the parser\'s structured output', icon: Table2, color: 'text-teal-600', bg: 'bg-teal-50' },
                         { label: 'Output size', value: formatBytes(result.output_bytes), note: `${result.output_characters.toLocaleString()} characters`, icon: FileText, color: 'text-emerald-600', bg: 'bg-emerald-50' },
                         { label: 'Input size', value: formatBytes(result.input_bytes), note: result.format.toUpperCase() + ' document', icon: Gauge, color: 'text-amber-600', bg: 'bg-amber-50' },
-                        { label: 'Parser status', value: result.status === 'success' ? 'Success' : result.status, note: result.parser_name, icon: ShieldCheck, color: 'text-violet-600', bg: 'bg-violet-50' },
+                        { label: 'Parser status', value: result.status === 'success' ? 'Success' : isPartial(result) ? 'Partial' : result.status, note: result.parser_name, icon: ShieldCheck, color: 'text-violet-600', bg: 'bg-violet-50' },
                       ].map((metric) => (
                         <div key={metric.label} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
                           <div className="flex items-center justify-between">
@@ -628,6 +691,14 @@ export default function App() {
                         </div>
                       ))}
                     </div>
+                    {typeof result.run_id === 'number' ? (
+                      <p className="mt-3 flex items-center gap-1.5 text-[11px] text-slate-500">
+                        <History size={13} className="text-indigo-500" /> Saved to history ·
+                        <button onClick={() => openRun(result.run_id as number)} className="font-semibold text-indigo-600 hover:text-indigo-800">View</button>
+                      </p>
+                    ) : result.run_id === null ? (
+                      <p className="mt-3 text-[11px] text-amber-700">Not saved (history store error, see backend log)</p>
+                    ) : null}
 
                     <div className="mt-5 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
                       <div className="flex items-center gap-3">
@@ -653,15 +724,33 @@ export default function App() {
                 </section>
               )}
             </>
+          ) : activeNav === 'Compare' ? null : activeNav === 'Runs history' ? (
+            <RunsHistoryView
+              openRunId={openRunId}
+              onOpenRunChange={setOpenRunId}
+              onRunAgain={openInBenchmark}
+              onOpenInCompare={openInCompare}
+              onGoToBenchmark={() => setActiveNav('Benchmark')}
+            />
+          ) : activeNav === 'Documents' ? (
+            <DocumentsView onRun={(next) => openInBenchmark(next)} onCompare={openInCompare} onOpenRun={openRun} />
+          ) : activeNav === 'Parsers' ? (
+            <ParsersView
+              benchmark={benchmarkSummary}
+              onTry={(parserId) => {
+                setParser(parserId)
+                setResult(null)
+                setError('')
+                setErrorRunId(undefined)
+                setActiveNav('Benchmark')
+              }}
+            />
           ) : (
             <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm sm:p-12">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600"><Layers3 size={23} /></div>
               <h1 className="mt-5 text-2xl font-bold text-slate-900">{activeNav}</h1>
               <p className="mt-2 max-w-lg text-sm leading-6 text-slate-500">
-                {activeNav === 'Runs history' ? 'Run history persistence is not implemented yet. The current result remains available in the Benchmark view.' :
-                 activeNav === 'Documents' ? 'Document library and stored uploads are not implemented yet. Files are currently processed per request.' :
-                 activeNav === 'Parsers' ? 'Available integrations: LiteParse, Docling, LlamaParse and Azure Document Intelligence. Select a parser from the Benchmark page to run it.' :
-                 activeNav === 'API reference' ? 'Explore the FastAPI endpoints and test parser requests in the interactive API documentation.' :
+                {activeNav === 'API reference' ? 'Explore the FastAPI endpoints and test parser requests in the interactive API documentation.' :
                  'Workspace settings will be added in a future iteration.'}
               </p>
               {activeNav === 'API reference' ? (
