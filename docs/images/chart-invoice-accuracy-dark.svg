@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="320" viewBox="0 0 760 320" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Invoice checks against a known answer">
+<title>Invoice checks against a known answer</title>
+<rect x="0.5" y="0.5" width="759" height="319" rx="8" fill="#191919" stroke="#30363d"/>
+<text x="24.0" y="34.0" font-size="16" fill="#efefef" text-anchor="start" font-weight="600" >Invoice checks against a known answer</text>
+<text x="24.0" y="54.0" font-size="12" fill="#9c9c9c" text-anchor="start" font-weight="400" >Share of checks passed on the synthetic invoice (higher is better)</text>
+<text x="144.0" y="82.0" font-size="12" fill="#efefef" text-anchor="start" font-weight="600" >Invoice fields found</text>
+<line x1="144.0" x2="144.0" y1="96" y2="248" stroke="#474747" stroke-width="1"/>
+<text x="144.0" y="264.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">0%</text>
+<line x1="258.0" x2="258.0" y1="96" y2="248" stroke="#303030" stroke-width="1"/>
+<text x="258.0" y="264.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">50%</text>
+<line x1="372.0" x2="372.0" y1="96" y2="248" stroke="#303030" stroke-width="1"/>
+<text x="372.0" y="264.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">100%</text>
+<path d="M144.0,107.0 H348.4 A4,4 0 0 1 352.4,111.0 V119.0 A4,4 0 0 1 348.4,123.0 H144.0 Z" fill="#338ced"/>
+<text x="358.4" y="120.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >91%</text>
+<path d="M144.0,145.0 H361.4 A4,4 0 0 1 365.4,149.0 V157.0 A4,4 0 0 1 361.4,161.0 H144.0 Z" fill="#338ced"/>
+<text x="371.4" y="158.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >97%</text>
+<path d="M144.0,183.0 H355.0 A4,4 0 0 1 359.0,187.0 V195.0 A4,4 0 0 1 355.0,199.0 H144.0 Z" fill="#338ced"/>
+<text x="365.0" y="196.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >94%</text>
+<path d="M144.0,221.0 H343.6 A4,4 0 0 1 347.6,225.0 V233.0 A4,4 0 0 1 343.6,237.0 H144.0 Z" fill="#338ced"/>
+<text x="353.6" y="234.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >89%</text>
+<text x="460.0" y="82.0" font-size="12" fill="#efefef" text-anchor="start" font-weight="600" >Table rows kept intact</text>
+<line x1="460.0" x2="460.0" y1="96" y2="248" stroke="#474747" stroke-width="1"/>
+<text x="460.0" y="264.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">0%</text>
+<line x1="574.0" x2="574.0" y1="96" y2="248" stroke="#303030" stroke-width="1"/>
+<text x="574.0" y="264.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">50%</text>
+<line x1="688.0" x2="688.0" y1="96" y2="248" stroke="#303030" stroke-width="1"/>
+<text x="688.0" y="264.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">100%</text>
+<path d="M460.0,107.0 H547.2 A4,4 0 0 1 551.2,111.0 V119.0 A4,4 0 0 1 547.2,123.0 H460.0 Z" fill="#338ced"/>
+<text x="557.2" y="120.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >40%</text>
+<path d="M460.0,145.0 H592.8 A4,4 0 0 1 596.8,149.0 V157.0 A4,4 0 0 1 592.8,161.0 H460.0 Z" fill="#338ced"/>
+<text x="602.8" y="158.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >60%</text>
+<path d="M460.0,183.0 H592.8 A4,4 0 0 1 596.8,187.0 V195.0 A4,4 0 0 1 592.8,199.0 H460.0 Z" fill="#338ced"/>
+<text x="602.8" y="196.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >60%</text>
+<path d="M460.0,221.0 H541.5 A4,4 0 0 1 545.5,225.0 V233.0 A4,4 0 0 1 541.5,237.0 H460.0 Z" fill="#338ced"/>
+<text x="551.5" y="234.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="600" >38%</text>
+<text x="24.0" y="119.0" font-size="13" fill="#efefef" text-anchor="start" font-weight="600" >LiteParse</text>
+<text x="24.0" y="157.0" font-size="13" fill="#efefef" text-anchor="start" font-weight="600" >Docling</text>
+<text x="24.0" y="195.0" font-size="13" fill="#efefef" text-anchor="start" font-weight="600" >LlamaParse</text>
+<text x="24.0" y="233.0" font-size="13" fill="#efefef" text-anchor="start" font-weight="600" >Azure DI</text>
+<text x="24.0" y="288.0" font-size="11" fill="#9c9c9c" text-anchor="start" font-weight="400" >7 fields and 2 table rows of one synthetic invoice, checked in 5 versions of it (DOCX, XLSX, PPTX, PNG, scanned PDF);</text>
+<text x="24.0" y="304.0" font-size="11" fill="#9c9c9c" text-anchor="start" font-weight="400" >Azure in 4 (PDF, 2 PNGs, scanned PDF), as it reads no Office files. A small, targeted test, not overall accuracy.</text>
+</svg>

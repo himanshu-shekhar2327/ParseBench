@@ -1,689 +1,537 @@
-# ParseBench --- Document Parser Benchmarking Platform
+# ParseBench
 
-An interactive platform for evaluating document parsers side by side,
-with a focus on **extraction quality, table preservation, processing
-latency, and reliability**.
+**Run four document parsers on the same file, see exactly where each one found the text, and find the places where they disagree, all on your own computer.**
 
-ParseBench brings four parser integrations into one local web
-application so users can upload a document, choose a parser, inspect the
-extracted content, and review available performance metrics.
+![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
+![React 19 + TypeScript](https://img.shields.io/badge/React_19-TypeScript-3178C6?logo=react&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-216_passing-2ea44f)
+![Runs locally](https://img.shields.io/badge/runs-locally-555555)
 
-> **Status:** Local development application. It is not deployed as a
-> hosted service.
->
-> **Important:** Parser output quality depends on the document, scan
-> quality, layout, parser configuration, and external-service
-> availability. A successful parse does not guarantee correct
-> extraction.
+ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaParse** and **Azure Document Intelligence**. Upload a PDF, image or Office file and it shows you:
 
-## Table of contents
+- **What each parser extracted:** the text, tables and output size.
+- **Where on the page each parser found it:** bounding boxes drawn on the page.
+- **How long each one took:** with model loading labelled separately.
+- **Where the parsers read different text:** the places to check by eye, because none of them is always right.
 
--   [Highlights](#highlights)
--   [Supported parsers](#supported-parsers)
--   [Technology stack](#technology-stack)
--   [Architecture](#architecture)
--   [Requirements](#requirements)
--   [Local setup](#local-setup)
--   [Configure API credentials](#configure-api-credentials)
--   [Run the application](#run-the-application)
--   [Use the application](#use-the-application)
--   [Bounding boxes and compare mode](#bounding-boxes-and-compare-mode)
--   [Is the text right? Agreement, confidence and the
-    recommendation](#is-the-text-right-agreement-confidence-and-the-recommendation)
--   [Runs history, documents and parsers](#runs-history-documents-and-parsers)
--   [Run the tests](#run-the-tests)
--   [Benchmark methodology and
-    metrics](#benchmark-methodology-and-metrics)
--   [Project structure](#project-structure)
--   [Troubleshooting](#troubleshooting)
--   [Security](#security)
--   [Limitations and future
-    improvements](#limitations-and-future-improvements)
+![Two parsers compared on a scanned page. Docling's table block is red because LiteParse read that table differently, and the panel below shows both readings with the differing word in bold.](docs/images/screenshot-agreement.png)
 
-## Highlights
+<sub>A scanned page read by LiteParse and Docling. Green blocks: both parsers read the same text. Red: they didn't. Click a block to see both readings side by side.</sub>
 
--   **Interactive document upload:** Upload a supported document through
-    the web interface.
--   **Parser selection:** Choose among LiteParse, Docling, LlamaParse,
-    and Azure Document Intelligence.
--   **Extracted-output inspection:** Review the text or structured
-    output returned by the selected parser.
--   **Bounding-box viewer:** See where each parser found titles, text,
-    tables, figures and lists, drawn on the document's pages.
--   **Compare mode:** Run several parsers on the same file and see their
-    boxes, speed and output side by side, with "Fastest", "Most detailed
-    boxes" and "Most text" badges and a one-click comparison image.
--   **Correctness signals:** See where the parsers read different text
-    (agreement colours and scores) and which words a parser was unsure
-    of, then get a recommendation and a one-page report per document.
--   **Benchmark charts:** Latency and invoice-accuracy charts for the
-    saved benchmark results.
--   **Latency reporting:** Inspect processing time for individual runs.
--   **Historical benchmark view:** Load saved benchmark metrics from CSV
-    files in `results/`.
--   **Targeted invoice diagnostics:** Review selected invoice-field
-    recovery and table-preservation checks where benchmark data is
-    available.
--   **Local-first workflow:** Run the frontend and API on your own
-    machine without deploying the application.
+---
 
-## Supported parsers
+## Contents
 
-  -----------------------------------------------------------------------
-  Parser                  Execution type          Notes
-  ----------------------- ----------------------- -----------------------
-  LiteParse               Local                   Invoked through the
-                                                  `lit` command-line
-                                                  interface. Local
-                                                  package installation is
-                                                  required.
+- [Why ParseBench](#why-parsebench)
+- [What it does](#what-it-does)
+- [Results from the benchmark](#results-from-the-benchmark)
+- [How it works](#how-it-works)
+- [Quick start](#quick-start)
+- [Using the app](#using-the-app)
+- [API reference](#api-reference)
+- [Tests](#tests)
+- [Project structure](#project-structure)
+- [Troubleshooting](#troubleshooting)
+- [Security and privacy](#security-and-privacy)
+- [Limitations and next steps](#limitations-and-next-steps)
 
-  Docling                 Local                   Uses Docling's document
-                                                  conversion
-                                                  functionality. Its
-                                                  dependencies can be
-                                                  substantial.
+---
 
-  LlamaParse              Cloud API               Requires a valid Llama
-                                                  Cloud API key and
-                                                  network access.
+## Why ParseBench
 
-  Azure Document          Cloud API               Requires an Azure
-  Intelligence                                    Document Intelligence
-                                                  endpoint and key.
-  -----------------------------------------------------------------------
+Every document pipeline starts with a parser, and parsers fail in quiet ways: a table loses a column, a scanned "8" becomes a "3", page 3 is simply missing. A parse that "succeeds" can still be wrong, and you rarely have an answer key to check it against.
 
-Supported file formats and parser-specific behaviour are defined by the
-application configuration. Not every parser necessarily supports every
-format or document feature.
+ParseBench makes those failures visible:
 
-**AWS Textract is not listed as a currently integrated parser in this
-version of the README.** Add it to the supported-parsers list only after
-its implementation has been completed and tested.
+| Question | How ParseBench answers it |
+|---|---|
+| Which parser is fastest on my documents? | Times every run, labels the first run that loads models, and keeps a history you can sort and export. |
+| Did it find the tables, titles and lists? | Draws each parser's boxes on the page, coloured by type, at block, line or word level. |
+| Is the text right? | Compares the parsers with each other, place by place, and marks where they read different words or numbers. |
+| Which parser should I use for this document? | Recommends one when at least three parsers ran and agree enough, and explains why in plain sentences. |
+| Can I show this to my team? | A one-page PDF report, a comparison image, CSV export and a copyable summary. |
 
-## Technology stack
+Nothing leaves your computer unless you choose a cloud parser.
 
--   **Frontend:** React, TypeScript, Vite
--   **Backend:** Python, FastAPI, Uvicorn
--   **Benchmark history:** CSV files
--   **Local parsing:** LiteParse, Docling
--   **Cloud parsing:** LlamaParse, Azure Document Intelligence
+---
 
-## Architecture
+## What it does
 
-``` text
-User
- |
- v
-React + TypeScript frontend (Vite)
- |
- | HTTP requests / document upload
- v
-FastAPI backend
- |
- +--> LiteParse CLI
- |
- +--> Docling
- |
- +--> LlamaParse API
- |
- +--> Azure Document Intelligence API
- |
- v
-Extracted output + run metrics
+### 1. Compare parsers side by side
+
+Pick a document and the parsers to run. Each parser gets a card with its time, box count, text size and badges such as **Fastest**, **Most detailed boxes** and **Most text**. One page navigator moves every card, and **Export comparison image** saves the current page across all parsers as one PNG.
+
+![Compare view: LiteParse and Docling on the same page, with boxes coloured by type, badges and a comparison table](docs/images/screenshot-boxes.png)
+
+- **Local parsers** (LiteParse, Docling) run one at a time so they don't compete for the CPU; **cloud parsers** run in parallel.
+- The first run of a local parser after the backend starts includes loading its models, and is labelled **Includes model loading**. Docling took 198 s on its first run for these screenshots, and 15 s on the next one.
+- Cloud parsers use paid credits, so Compare starts with only the local parsers ticked.
+
+### 2. See where each parser found the text
+
+The box viewer draws a parser's boxes on the page image. Colours show the kind of content: titles, text, tables, figures, lists, headers and footers.
+
+| Parser | Box levels | Where the boxes come from |
+|---|---|---|
+| LiteParse | block, line, word | layout blocks, text items, word boxes |
+| Docling | block | each document item's provenance box |
+| LlamaParse | block | expanded `items` from the `fast` tier |
+| Azure DI | block, line, word | paragraphs, tables and figures, lines, words |
+
+Switch between levels, hide box types, hover a box to read its text, or switch to thin **Black** outlines. **Download** gives the current page as PNG, or every page as a ZIP of clean and boxed images, or as one PDF.
+
+### 3. Is the text right? Agreement and low confidence
+
+ParseBench has no answer key for your documents, so it uses two signals instead.
+
+**Agreement between parsers.** When two or more parsers have read the same document, ParseBench compares their text place by place on the page. Each card shows **Agreement 99%**: how much of its text the other parsers also read. Pick **Agreement** to colour every block:
+
+| Colour | Meaning |
+|---|---|
+| 🟩 Green | The other parsers read the same text here. |
+| 🟧 Amber | Partly the same. |
+| 🟥 Red | Different text, a different number, or nothing read here. |
+| ⬜ Grey | Too little text to check. |
+
+Click a block to see every parser's reading, with the differing words and numbers in bold. Numbers are compared after removing formatting, so `$4,520.00` and `4520` count as the same.
+
+<table>
+<tr>
+<td width="55%" valign="top">
+
+**Low-confidence words.** Azure reports a confidence for every word, and LiteParse for the text it reads with OCR. The **Low confidence** button outlines in red everything under 80% and counts it.
+
+In this scan, LiteParse was unsure of 7 words and drew no box at all around the "Q1 2026" column heading. That is why its table differs from Docling's in the screenshot at the top of this page.
+
+> **Agreement is not accuracy.** Parsers can agree on the same mistake. Treat the red areas as a list of places to check by eye.
+
+</td>
+<td width="45%" valign="top">
+
+<img src="docs/images/screenshot-low-confidence.png" alt="LiteParse word boxes on a scanned page, with 7 low-confidence words outlined in red">
+
+</td>
+</tr>
+</table>
+
+### 4. A recommendation and a one-page report
+
+Each document gets a **Recommendation** card, built from every parser's latest successful run on it:
+
+<table>
+<tr>
+<td width="62%" valign="top"><img src="docs/images/screenshot-recommendation.png" alt="Document page with the recommendation card and the table of how each parser did"></td>
+<td width="38%" valign="top"><img src="docs/images/screenshot-report.png" alt="One-page PDF report with the verdict, a table of parsers and page 1"></td>
+</tr>
+</table>
+
+- **Fewer than 2 successful runs:** no verdict; run more parsers first.
+- **Exactly 2:** no winner, because with two parsers it can't tell which one is right. It says whether they agree (90% or more) and which is cheaper or faster.
+- **3 or more:** the parser with the best agreement wins. Among parsers within 3 points of the best, the cheaper one wins, then the faster. If the best agreement is under 60%, it picks nobody.
+- **A free alternative** is named when the winner is a paid parser and a free one is within 5 points.
+
+The reasons are plain sentences built from the numbers: agreement, tables found, time, estimated cost, whether the PDF is scanned (read from its text layer) and low-confidence words. **Download report** saves the one-page PDF shown on the right; **Copy summary** copies the same as plain text.
+
+Costs are list-price estimates in [`backend/costs.py`](backend/costs.py), each with its source: LlamaParse about $0.00125 per page on the fast tier, Azure about $0.01 per page for the layout model, and the local parsers free. Edit the file to match your own plan.
+
+### 5. History, documents and parsers
+
+Every parse is saved on your computer: successful, partial, failed and timed-out runs alike, with the Markdown, the boxes, the timing and one copy of the document.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/screenshot-runs-history.png" alt="Runs history: every run with document, parser, status, time and boxes"></td>
+<td width="50%" valign="top"><img src="docs/images/screenshot-parsers.png" alt="Parsers page: which parsers are ready, their box levels, run counts and median times"></td>
+</tr>
+</table>
+
+- **Runs history:** search, filter and sort; tick 2 to 4 runs of one document and **Compare selected** without re-running anything; **Export CSV**.
+- **Documents:** each document with a page-one thumbnail, how every parser did on it, every run, the recommendation and the report.
+- **Parsers:** whether each parser is ready (missing environment variables are named, never their values), its box levels, your run counts and its median time.
+
+### 6. Time limits
+
+Every parser stops at **10 minutes**, and a timer shows how long a parse has been running. After 2 minutes, a note explains that scanned pages are slow to read on a CPU.
+
+- **Docling** stops between page batches, keeps the pages it finished and saves the run as **Partial**, for example "stopped at the 10-minute limit after 6 of 40 pages".
+- **LiteParse** is stopped and the run is saved as **Timed out**.
+- **LlamaParse** and **Azure**: ParseBench stops waiting and saves **Timed out**. The job may still finish, and be billed, on the provider's side.
+
+### 7. Benchmark page
+
+The **Benchmark** page runs one parser on one file and charts the saved batch results described below.
+
+![Benchmark page with latency and invoice-accuracy charts from the saved results](docs/images/screenshot-benchmark.png)
+
+---
+
+## Results from the benchmark
+
+All four parsers were run once on the same 32 documents, using the batch scripts in [`scripts/`](scripts/). The raw results are the CSV files in [`results/`](results/), and the charts below are drawn from them by [`scripts/make_readme_charts.py`](scripts/make_readme_charts.py).
+
+| Set | Documents | What it is |
+|---|---|---|
+| Research papers | 25 | Digital PDFs from arXiv, 9 to 42 pages each, 602 pages in total |
+| Synthetic invoice | 7 | One invoice with a known answer, saved as a digital PDF, a scanned PDF, a PNG, a scanned PNG, DOCX, PPTX and XLSX |
+
+LlamaParse ran on its `fast` tier and Azure on the `prebuilt-layout` model.
+
+### Did each parser finish?
+
+| Parser | Succeeded | Failed | Format not supported |
+|---|---:|---:|---:|
+| LiteParse | 32 | 0 | 0 |
+| Docling | 32 | 0 | 0 |
+| LlamaParse | 32 | 0 | 0 |
+| Azure DI | 27 | 2 | 3 (DOCX, PPTX, XLSX) |
+
+Azure's two failures were a 5.4 MB paper it rejected as too large, and one network (SSL) error.
+
+### Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-latency-dark.svg">
+  <img alt="Dot plot of seconds per research paper for each parser. Medians: LiteParse 6.0 s, Docling 15.3 s, LlamaParse 14.4 s, Azure 8.9 s (Azure read only about 2 pages per paper)." src="docs/images/chart-latency-light.svg" width="760">
+</picture>
+
+| Parser | Median per paper | Median per page | Slowest paper |
+|---|---:|---:|---:|
+| LiteParse | 6.0 s | 0.36 s | 41.2 s (first of the batch) |
+| Docling | 15.3 s | 0.71 s | 99.0 s (first of the batch) |
+| LlamaParse | 14.4 s | 0.63 s | 39.3 s |
+| Azure DI* | 8.9 s | not comparable | 19.1 s |
+
+<sub>* Azure returned only about the first 2 pages of each paper; see [What the agreement check caught](#what-the-agreement-check-caught).</sub>
+
+- **LiteParse was the fastest** on digital PDFs: half of the papers took 6 seconds or less.
+- **Docling and LlamaParse took about the same time.** Docling's time is all local CPU, while LlamaParse's includes the upload, the queue and the network.
+- **The first document of a batch is slow** for the local parsers, because it includes loading the models. The app labels these runs.
+
+The time for each invoice version, in seconds:
+
+| Invoice version | LiteParse | Docling | LlamaParse | Azure DI |
+|---|---:|---:|---:|---:|
+| Digital PDF | 1.3 | 0.9 | 2.8 | 11.1 |
+| Scanned PDF | 1.1 | 0.8 | 3.5 | 14.4 |
+| PNG | 1.3 | 1.2 | 2.9 | 19.1 |
+| Scanned PNG | 1.2 | 0.8 | 5.3 | 17.9 |
+| DOCX | 11.5 | 0.4 | 2.9 | not supported |
+| PPTX | 10.6 | 0.1 | 3.1 | not supported |
+| XLSX | 9.7 | 0.1 | 3.0 | not supported |
+
+LiteParse took about 10 seconds on each Office file, against about 1 second on PDFs and images. Docling read Office files in well under a second.
+
+### How much the parsers agree
+
+For every paper, [`scripts/compute_text_agreement.py`](scripts/compute_text_agreement.py) compares two parsers' whole outputs, using the same tokenizer as the app's agreement view. The results are in [`results/parser_text_agreement.csv`](results/parser_text_agreement.csv).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-agreement-dark.svg">
+  <img alt="Bar chart of median text agreement between pairs of parsers on 25 papers: LiteParse and LlamaParse 99%, Docling and LlamaParse 96%, LiteParse and Docling 96%; pairs with Azure 17 to 18%. Numbers only: 98%, 91%, 90%, and 7 to 8% with Azure." src="docs/images/chart-agreement-light.svg" width="760">
+</picture>
+
+| Pair | All words and numbers | Numbers only | Lowest paper (all words) |
+|---|---:|---:|---:|
+| LiteParse ↔ LlamaParse | 98.9% | 98.1% | 95.6% |
+| Docling ↔ LlamaParse | 96.4% | 91.3% | 87.1% |
+| LiteParse ↔ Docling | 96.4% | 90.4% | 86.2% |
+| Each parser ↔ Azure DI* | 17.5–18.1% | 7.1–8.5% | 8.2–10.0% |
+
+- **LiteParse, Docling and LlamaParse read nearly the same words.** For each pair of the three, half of the papers agree at 96% or more.
+- **Numbers agree less than words.** Docling and LiteParse share 96% of their words but only 90% of their numbers. Table cells, equations and references are where parsers differ, and numbers are often what matters most. This is why the app marks a block red when a number is missing.
+
+### What the agreement check caught
+
+The low Azure scores did not mean Azure misread the papers: they exposed a problem in the benchmark itself. For a 23-page paper, Azure returned about 8 KB of text, against 80 KB from the other parsers, and stopped in section 2.1, around page 2. All 23 papers Azure read gave 7 to 10 KB, against 30 to 170 KB from the others.
+
+This fits Azure's **free (F0) tier**, which reads only the first 2 pages of a document and accepts files up to 4 MB. The file-size limit would also explain the rejected 5.4 MB paper. So, in this benchmark:
+
+- Azure's times on the research papers cover about 2 pages, not whole papers, and can't be compared with the other parsers.
+- Azure's invoice results are unaffected, because the invoice has one page.
+
+A fair Azure benchmark needs a paid (S0) resource and a re-run, which costs money. The finding stays here on purpose, because it is exactly the kind of quiet failure ParseBench is built to surface: a run can report "success" while missing most of the document.
+
+### Checks against a known answer
+
+The synthetic invoice has a known answer ([`results/ground_truth.json`](results/ground_truth.json)), so for this one document ParseBench can measure accuracy, not just agreement.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chart-invoice-accuracy-dark.svg">
+  <img alt="Bar charts of invoice checks passed. Fields found: LiteParse 91%, Docling 97%, LlamaParse 94%, Azure 89%. Table rows kept intact: LiteParse 40%, Docling 60%, LlamaParse 60%, Azure 38%." src="docs/images/chart-invoice-accuracy-light.svg" width="760">
+</picture>
+
+| Parser | Invoice fields found | Table rows kept intact |
+|---|---:|---:|
+| LiteParse | 32 / 35 (91%) | 4 / 10 (40%) |
+| Docling | 34 / 35 (97%) | 6 / 10 (60%) |
+| LlamaParse | 33 / 35 (94%) | 6 / 10 (60%) |
+| Azure DI | 25 / 28 (89%) | 3 / 8 (38%) |
+
+- **Fields** are 7 values: vendor, invoice number, date, customer, subtotal, tax and total. Each was looked for in 5 versions of the invoice (DOCX, XLSX, PPTX, PNG and scanned PDF), or in 4 for Azure (PDF, 2 PNGs and scanned PDF), which reads no Office files.
+- **Table rows** are the 2 line items. A row passes only when its description, quantity, unit price and amount all stay together in one row.
+- **Every parser found most fields, but no parser kept more than 60% of the table rows intact.** Finding a number is easier than keeping it in the right row and column, so check tables by eye before trusting them.
+
+### How far to trust these numbers
+
+- **These are observations, not averages.** Each document was parsed once, on one machine, and cloud times include the network and the provider's queue.
+- **The invoice checks are one small, synthetic test** (at most 45 checks per parser), not a measure of overall accuracy.
+- **Agreement is not accuracy.** Parsers can share a mistake, and agreement can't tell you which of two different readings is right.
+- **The app and this README count over different documents.** The app's Benchmark page shows medians over all 32 documents, while the speed chart above uses the 25 papers only.
+
+To redraw the charts after new batch runs:
+
+```bash
+python scripts/compute_text_agreement.py   # needs the batch outputs in outputs/
+python scripts/make_readme_charts.py       # reads results/, writes docs/images/
 ```
 
-Historical benchmark metrics are read from saved CSV files. The frontend
-communicates with the backend API; parser execution and result handling
-are performed by the backend.
+<sub>The screenshots in this README use a fictional two-page report and a scanned copy of it, parsed with the two free local parsers. No real documents were used.</sub>
 
-## Requirements
+---
 
-Install the following before starting:
+## How it works
 
--   Git
--   Python 3.10 or a compatible version supported by the project's
-    parser dependencies
--   Node.js and npm
--   Internet access for installing packages and using cloud-based
-    parsers
--   API credentials for the cloud parsers you plan to use
+### Architecture
 
-**Platform note:** The commands below use a Bash shell, such as WSL
-Ubuntu on Windows or Linux. Local parser dependencies may require
-additional system libraries and disk space.
+```mermaid
+flowchart LR
+    UI["React + TypeScript app<br/>Vite, port 5173"] -->|"upload, parse, browse"| API["FastAPI backend<br/>port 8000"]
+    API --> LP["LiteParse<br/>local"]
+    API --> DL["Docling<br/>local"]
+    API -->|HTTPS| LL["LlamaParse<br/>cloud"]
+    API -->|HTTPS| AZ["Azure Document Intelligence<br/>cloud"]
+    API --> DB[("Run history<br/>data/parsebench.db")]
+    API --> DOCS[("Document copies<br/>data/documents/")]
+    API --> RES[("Batch results<br/>results/*.csv")]
+```
 
-## Local setup
+### What happens when you parse a file
 
-### 1. Clone the repository
+```mermaid
+flowchart LR
+    A["Upload"] --> B{"Supported format,<br/>20 MB or less?"}
+    B -- no --> X["Rejected, not saved"]
+    B -- yes --> C["Run the parser<br/>10-minute limit,<br/>one local parser at a time"]
+    C --> D["Convert its boxes to one format<br/>page fractions 0 to 1, top-left origin"]
+    D --> E["Save the run<br/>Markdown, boxes, time, status"]
+    E --> F["Show text, boxes, time<br/>and agreement with other runs"]
+```
 
-``` bash
+Every parser's boxes are converted into one shared format, so the viewer, the agreement check and the downloads work the same way for all four parsers:
+
+```json
+{ "page": 1, "x0": 0.12, "y0": 0.08, "x1": 0.88, "y1": 0.11,
+  "kind": "title", "level": "block", "text": "Q3 2026 Report", "confidence": 0.97 }
+```
+
+### How agreement is computed
+
+```mermaid
+flowchart TD
+    A["Saved runs of one document<br/>from 2 to 4 parsers"] --> B["Regions: each run's largest boxes<br/>Pieces: each run's smallest boxes"]
+    B --> C["Text to tokens: lowercase words and numbers<br/>4,520.00 and 4520 are the same"]
+    C --> D["For each region, take what every<br/>other parser read in the same place"]
+    D --> E{"Share of this region's tokens<br/>the other parser also read"}
+    E -->|"90% or more, all numbers found"| G["Agree"]
+    E -->|"under 60%, or a number missing"| R["Disagree"]
+    E -->|"in between"| M["Mixed"]
+```
+
+- A region is **green** when every other parser agrees, **red** when at least half of them disagree or read nothing there, and **amber** otherwise. A region with fewer than 2 tokens is not checked.
+- A piece of text belongs to a region when at least half of it lies inside the region.
+- A run's **Agreement %** is how much its words overlap with each other run's words (an F1 score), page by page on the pages they share, averaged.
+- The comparison reads saved runs only: it never calls a parser again or spends credits.
+
+The code is in [`backend/agreement.py`](backend/agreement.py) and [`backend/recommend.py`](backend/recommend.py).
+
+---
+
+## Quick start
+
+**Requirements:** Python 3.10 or later, Node.js 22 or later, and Git. Tested with Python 3.10 and Node 22 on Ubuntu 22.04 under WSL. Docling's dependencies are large, and it downloads its models the first time it runs.
+
+### 1. Install
+
+```bash
 git clone https://github.com/himanshu-shekhar2327/ParseBench.git
 cd ParseBench
-```
 
-If you already cloned the repository, navigate to its directory instead.
-
-### 2. Create and activate a Python virtual environment
-
-Run these commands from the repository root:
-
-``` bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-```
-
-Install backend dependencies:
-
-``` bash
 pip install -r requirements.txt
+
+cd frontend && npm install && cd ..
 ```
 
-If installation fails, check the Python version and the error message
-for the specific parser dependency. Some local parsing libraries have
-large dependencies and may need additional system packages.
+### 2. Add cloud keys (optional)
 
-### 3. Configure environment variables
+LiteParse and Docling need no keys. For the cloud parsers, copy the template and fill in the ones you want:
 
-Create a local `.env` file from the example:
-
-``` bash
+```bash
 cp .env.example .env
 ```
 
-Open `.env` and fill in the values required for the cloud parsers you
-intend to use. See [Configure API
-credentials](#configure-api-credentials).
+| Variable | Used by |
+|---|---|
+| `LLAMA_CLOUD_API_KEY` | LlamaParse |
+| `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` | Azure Document Intelligence |
+| `AZURE_DOCUMENT_INTELLIGENCE_KEY` | Azure Document Intelligence |
+| `PARSEBENCH_DATA_DIR` | Optional: where run history is kept (default `data/`) |
 
-Do not commit `.env`.
+Cloud parsers bill per page. A parser without its keys shows as **not ready** on the Parsers page.
 
-### 4. Install frontend dependencies
+### 3. Run
 
-Open a second terminal, then run:
+In two terminals, from the repository root:
 
-``` bash
-cd frontend
-npm install
-```
-
-## Configure API credentials
-
-The cloud integrations use environment variables configured for the
-backend. The current documented variable names are:
-
-``` dotenv
-LLAMA_CLOUD_API_KEY=replace_with_your_llama_cloud_key
-AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT=https://your-resource.cognitiveservices.azure.com/
-AZURE_DOCUMENT_INTELLIGENCE_KEY=replace_with_your_azure_key
-```
-
-These are **placeholders, not real credentials**. Use the exact variable
-names expected by the implementation and `.env.example`.
-
--   LiteParse and Docling may be run locally, but their package and
-    system requirements must be installed.
--   LlamaParse requires a valid Llama Cloud API key.
--   Azure Document Intelligence requires a valid endpoint and key.
--   AWS Textract credentials should be configured only if an AWS
-    Textract integration is implemented and the project is explicitly
-    configured to use it.
-
-If a cloud key is unavailable, the corresponding parser may fail. Cloud
-provider usage may incur charges.
-
-## Run the application
-
-Keep the backend and frontend running in separate terminals.
-
-### Terminal 1 --- Backend
-
-From the repository root, with `.venv` activated:
-
-``` bash
+```bash
+# Terminal 1: backend
+source .venv/bin/activate
 python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Useful backend URLs:
-
--   **API health check:** http://127.0.0.1:8000/api/health
--   **Interactive API documentation:** http://127.0.0.1:8000/docs
--   **Historical benchmark summary:**
-    http://127.0.0.1:8000/api/benchmark/summary
-
-The health endpoint should return a JSON response indicating that the
-service is healthy.
-
-### Terminal 2 --- Frontend
-
-From the repository root:
-
-``` bash
+```bash
+# Terminal 2: frontend
 cd frontend
 npm run dev
 ```
 
-Open the local URL printed by Vite. The default is usually:
+Open **http://localhost:5173**. The API docs are at http://127.0.0.1:8000/docs and the health check is at http://127.0.0.1:8000/api/health.
 
-http://localhost:5173
+---
 
-If port `5173` is already in use, Vite may select another port, such as
-`5174`. Use the exact URL printed in the terminal. The backend's CORS
-configuration must allow the frontend origin you use.
+## Using the app
 
-## Use the application
+1. **Benchmark:** upload a file, pick one parser and read its text, boxes and metrics.
+2. **Compare:** pick a document and several parsers, and run them side by side.
+3. **Documents:** open a document to see how each parser did, its recommendation and its report.
+4. **Runs history:** find any earlier run, compare saved runs, or export them as CSV.
+5. **Parsers:** check which parsers are ready and which file types each one accepts.
 
-1.  Open the local frontend URL.
-2.  Upload a supported document. The current API enforces a 20 MB upload
-    limit.
-3.  Select a parser.
-4.  Select an output format if the interface offers one.
-5.  Start the parsing run.
-6.  Inspect the extracted output and reported processing metrics.
-7.  Use the historical benchmark section to review saved results where
-    available.
-8.  Open **Runs history** or **Documents** to go back to any earlier run.
+**Where your data lives.** History is kept in `data/`, which is git-ignored: `data/parsebench.db` holds the runs and `data/documents/` holds one copy of each document you ran. Delete runs or documents in the app, or stop the backend and delete `data/`. To keep a separate history for demos, start the backend with `PARSEBENCH_DATA_DIR=data-demo` (also git-ignored).
 
-Use documents you are authorized to process. Review extracted content
-before relying on it for business or financial decisions.
+**File types.** PDFs and images get boxes; DOCX, XLSX and PPTX parse to text only, because they have no page geometry. Uploads are limited to 20 MB, and the box viewer renders up to 30 pages per document.
 
-### Time limits
+---
 
-Every parser stops at **10 minutes**. While a parse runs, the Run button
-(and each Compare card) shows how long it has been running. After 2 minutes
-a note explains that scanned pages need OCR, which is slow on a CPU.
+## API reference
 
--   **Docling** stops between page batches and keeps the pages it finished.
-    The run is saved as **Partial**, with a note such as "Docling stopped at
-    the 10-minute limit after 6 of 40 pages". Its output and boxes cover
-    those pages only, and it gets no Compare badges.
--   **LiteParse** is stopped and the run is saved as **Timed out**.
--   For **LlamaParse** and **Azure**, ParseBench stops waiting and saves the
-    run as **Timed out**. The job may still finish, and be billed, on the
-    provider's side.
+Full interactive docs are at `/docs` while the backend runs.
 
-## Bounding boxes and compare mode
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/api/parse/{parser_id}` | Parse an uploaded file and save the run. Returns Markdown, boxes, time, table count and `run_id`. |
+| `POST` | `/api/pages` | Render a PDF's pages (or an image) as JPEGs for the viewer. |
+| `GET` | `/api/parsers` | Readiness, box levels, formats and run statistics per parser. |
+| `GET` | `/api/benchmark/summary` | Batch benchmark metrics from `results/`. |
+| `GET` | `/api/runs` | Saved runs; filter with `q`, `parser`, `status` and `document`; sort and page through them. |
+| `GET` | `/api/runs/export.csv` | The matching runs as CSV. |
+| `GET` `DELETE` | `/api/runs/{id}` | One run with its output and boxes, or delete it. |
+| `GET` | `/api/runs/{id}/annotated` | The run's pages with boxes drawn, as ZIP or PDF (`format`, `style`, `level`, `hide`). |
+| `GET` | `/api/documents` | Documents that have been run. |
+| `GET` `DELETE` | `/api/documents/{id}` | One document and its runs, or delete it. |
+| `GET` | `/api/documents/{id}/file`, `/pages`, `/thumbnail` | The stored copy, its pages and a page-one thumbnail. |
+| `GET` | `/api/documents/{id}/recommendation` | The verdict, its reasons, the document type and one row per parser. |
+| `GET` | `/api/documents/{id}/report.pdf` | The one-page PDF report. |
+| `GET` | `/api/agreement?runs=12,13,14` | Compare 2 to 4 saved runs of one document. |
+| `GET` | `/api/samples`, `/api/samples/file` | Sample documents in `documents/`. |
+| `GET` | `/api/health` | Health check. |
 
-### Bounding-box viewer
+---
 
-After a run, open the **Bounding boxes** tab next to the parsed output.
+## Tests
 
--   Boxes are coloured by kind: titles, text, tables, figures, lists,
-    headers/footers and other. The legend chips switch each kind on or
-    off.
--   Switch between **blocks**, **lines** and **words** when the parser
-    returns more than one level.
--   Hover a box to see its text. Click a box, or an entry in the list on
-    the right, to highlight it.
--   **By type / Black** switches the box colours. **Black** draws thin
-    black outlines with no fill and no labels, on screen and in downloads.
--   **Download** offers:
-    -   **This page (PNG)**: the current page with the visible boxes;
-    -   **All pages (ZIP)**: for every page, `page_0001.png` (clean) and
-        `page_0001_bbox.png` (with boxes);
-    -   **All pages (PDF)**: one PDF with the boxes drawn on every page.
+```bash
+# Backend: 169 tests (unittest)
+python -m unittest discover -s tests -t .
 
-    The all-pages downloads follow the current level and the box types
-    shown, cover at most 100 pages, and appear wherever a saved run is
-    shown (Benchmark, the run detail and the Compare cards).
-
-| Parser     | Box levels           | Where the boxes come from                          |
-|------------|----------------------|----------------------------------------------------|
-| LiteParse  | block, line, word    | classified layout blocks, text items, word boxes   |
-| Docling    | block                | each document item's provenance box                |
-| LlamaParse | block                | expanded `items` (when the `fast` tier returns them) |
-| Azure DI   | block, line, word    | paragraphs/tables/figures, lines, words            |
-
-Boxes need page geometry, so they are shown for **PDFs and images** only.
-DOCX, XLSX and PPTX files still parse to text. The backend renders up to
-30 pages per document for the viewer.
-
-LlamaParse stays on the `fast` tier. If that tier returns no item boxes,
-the viewer says so; switching tier is a separate cost decision.
-
-### Compare mode
-
-Open **Compare** in the sidebar, choose a document and the parsers to
-run, and click **Run comparison**.
-
--   **Cloud parsers** (LlamaParse, Azure) run in parallel and use API
-    credits. Untick them to compare only the local parsers.
--   **Local parsers** (LiteParse, Docling) run one at a time so they don't
-    compete for the same CPU. A local parser shows *Queued* while the
-    other one runs, and its latency never includes that waiting time.
--   The **first run** of a local parser after starting the backend
-    includes loading its models and is labelled *Includes model loading*.
-    For Docling this can take minutes; later runs are much faster.
--   One page navigator moves every card. The comparison table and badges
-    only count parsers that finished; a failed parser shows its error.
--   **Export comparison image** saves one PNG of the current page across
-    all finished parsers.
-
-API endpoints used by these views:
-
--   `POST /api/parse/{parser_id}` returns, in addition to the Markdown
-    and timing, `boxes` (page fractions 0–1, origin top-left),
-    `box_levels`, `boxes_note`, `table_count` and `cold_start`.
--   `POST /api/pages` renders a PDF's pages (or an image) to JPEG images
-    for the viewer.
-
-## Is the text right? Agreement, confidence and the recommendation
-
-ParseBench has no answer key for your documents, so it cannot say which
-parser read them correctly. It shows two signals instead, and a
-recommendation built from them. None of this calls a parser again or
-spends API credits: it reads the saved runs.
-
-### Agreement between parsers
-
-When two or more parsers have run on the same document, ParseBench
-compares their text place by place on the page.
-
--   In **Compare** and **Saved comparison**, each card shows
-    **Agreement 94%**: how much of this parser's text the other parsers
-    also read, page by page. A parser that misses text the others found
-    scores lower too.
--   Pick **Agreement** next to *By type / Black* to colour each block:
-    **green** (the other parsers read the same text there), **amber**
-    (partly the same), **red** (different text, a different number, or
-    missing), **grey** (too little text to check). Click a block to see
-    every parser's reading side by side, with differing numbers in bold.
--   Numbers are compared after removing formatting, so `$4,520.00` and
-    `4520` count as the same number.
-
-**Agreement is not accuracy.** Parsers can agree on the same wrong text.
-Use the red areas as a list of places to check by eye. Runs saved before
-this feature kept only 300 characters per block; run those parsers again
-for a full comparison.
-
-### Low-confidence words
-
-Azure reports a confidence for every word, and LiteParse for every line
-it reads with OCR. When a run has these, the viewer shows a **Low
-confidence** button that outlines in red the words (or lines) under 80%
-confidence and counts them. Docling and LlamaParse do not report
-confidence.
-
-### Recommendation and report
-
-The document page has a **Recommendation** card, based on each parser's
-latest successful run of that document:
-
--   Fewer than 2 successful runs: no verdict, run more parsers first.
--   Exactly 2: no winner, because with two parsers ParseBench cannot tell
-    which one is right. It says whether they agree (90% or more) and, if
-    they do, which is cheaper or faster.
--   3 or more: the parser with the best agreement wins. Among parsers
-    within 3 points of the best, the cheaper one wins, then the faster.
-    When the winner is a paid parser and a free one is within 5 points,
-    the card names the free one as an alternative.
-
-The reasons are plain sentences from the numbers: agreement, tables
-found, time, cost, whether the PDF is scanned, and low-confidence words.
-The card also shows the document type (digital, scanned or mixed, from
-the PDF's text layer).
-
--   **Download report** saves a one-page PDF: the verdict and its reasons,
-    every parser's numbers, and page 1 with the recommended parser's
-    blocks coloured by agreement.
--   **Copy summary** copies the same as plain text, for chat or email.
-
-**Costs are estimates.** `backend/costs.py` holds a list price per page
-for each parser (local parsers are free), with where each number came
-from. Edit it to match your own plan.
-
-New API endpoints:
-
--   `GET /api/agreement?runs=12,13,14` compares 2–4 saved runs of one
-    document.
--   `GET /api/documents/{id}/recommendation` returns the verdict, its
-    reasons, the document type and one row per parser.
--   `GET /api/documents/{id}/report.pdf` returns the report.
-
-## Runs history, documents and parsers
-
-Every parse you run from **Benchmark** or **Compare** is saved on this
-computer: successful, partial, failed and timed-out runs alike, with the Markdown,
-bounding boxes, timing and a copy of the document. A request the backend
-rejects before parsing (unsupported format, empty or too-large file) is
-not saved. The same file uploaded twice is stored once.
-
--   **Runs history** lists every run, newest first. Search by file name,
-    filter by parser or status, and sort by time, duration or boxes.
-    Tick 2–4 runs of the same document and click **Compare selected** to
-    see them side by side; nothing is re-run and no credits are spent.
-    **Export CSV** downloads the runs that match the current filters.
-    Open a run to see its metrics, output and boxes, copy or download the
-    Markdown, **Run again** (loads the document and parser on Benchmark),
-    **Open in Compare**, or delete it.
--   **Documents** shows each document that has been run, with a page-one
-    thumbnail and the parsers that have run on it. Open a document to see
-    how each parser did on its latest successful run, every run of it,
-    and a saved comparison of the latest runs. Sample documents from
-    `documents/` that you have not run yet are listed underneath.
-    **Upload** loads a file into Benchmark; it joins the library once it
-    is run.
--   **Parsers** shows whether each parser is ready (cloud parsers name
-    the missing environment variables, never their values), its box
-    levels, your run counts, its median time on warm runs and the batch
-    benchmark median. The format table shows which parser accepts which
-    file type and whether boxes are possible.
-
-### Where the data lives
-
-History is kept in `data/` at the repository root, which is git-ignored:
-
--   `data/parsebench.db`: the runs (SQLite);
--   `data/documents/`: one copy of each document you have run.
-
-To clear it, delete runs or documents in the app (a document goes when
-its last run is deleted), or stop the backend and delete the `data/`
-folder. Set `PARSEBENCH_DATA_DIR` to keep history somewhere else; a
-relative path is resolved from the repository root.
-
-For screenshots or demos, keep a separate history so your own runs stay
-out of it (`data-demo/` is git-ignored too):
-
-``` bash
-PARSEBENCH_DATA_DIR=data-demo .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-
-API endpoints used by these pages:
-
--   `GET /api/runs`: saved runs, with `q`, `parser`, `status`, `document`,
-    `sort` (`created_at`, `latency`, `boxes`), `order`, `limit` and
-    `offset`.
--   `GET /api/runs/export.csv`: the matching runs as CSV.
--   `GET /api/runs/{id}` and `DELETE /api/runs/{id}`: one run with its
-    output and boxes.
--   `GET /api/documents` (`q`, `format`), `GET /api/documents/{id}` and
-    `DELETE /api/documents/{id}`.
--   `GET /api/documents/{id}/file`, `/pages` and `/thumbnail`: the stored
-    copy, its rendered pages and a page-one thumbnail.
--   `GET /api/samples` and `GET /api/samples/file?path=`: the documents in
-    `documents/`.
--   `GET /api/parsers`: readiness, box levels, supported formats and run
-    statistics per parser.
--   `GET /api/runs/{id}/annotated?format=zip|pdf&style=black|kind&level=…&hide=…`:
-    the run's pages with its boxes drawn on them (at most 100 pages);
-    `level` defaults to the run's coarsest and `hide` lists box types to
-    leave out.
--   `POST /api/parse/{parser_id}` also returns `run_id` and `document_id`;
-    a failed or timed-out parse returns `{"detail", "run_id"}`.
-
-## Run the tests
-
-From the repository root, with `.venv` activated:
-
-``` bash
-python -m unittest discover -s tests -t . -v
-```
-
-From `frontend/`:
-
-``` bash
-npm test          # box helpers, badges, compare scheduling, history helpers
-npm run build     # type-check and build
+# Frontend: 47 tests, then the type check and lint
+cd frontend
+npm test
+npm run build
 npm run lint
 ```
 
-The tests use fake parser responses, so they need no API keys and make
-no cloud calls. The backend tests keep their history in a temporary
-folder, never in `data/`.
+The tests use fake parser responses, so they need no API keys and make no cloud calls. The backend tests keep their history in a temporary folder, never in `data/`. They cover:
+- the box conversion for each parser;
+- the agreement rules and the recommendation rules;
+- the PDF report;
+- the time limits;
+- run history;
+- the API endpoints.
 
-## Benchmark methodology and metrics
-
-ParseBench separates several evaluation dimensions because they measure
-different things.
-
-  -----------------------------------------------------------------------
-  Metric                  What it indicates       What it does not prove
-  ----------------------- ----------------------- -----------------------
-  Processing latency      Time taken for a        That the output is
-                          recorded parsing run    accurate
-
-  Run availability /      Whether a parser        That the extracted
-  success                 completed, failed, or   content is correct
-                          was unsupported in the  
-                          recorded benchmark      
-
-  Field recovery          Whether expected fields That every value is
-                          were found in a         exact or associated
-                          targeted test           with the correct field
-
-  Table preservation      Whether targeted        General table accuracy
-                          outputs retained the    across all documents
-                          required table          
-                          structure               
-
-  Qualitative output      Readability, ordering,  A standardized numeric
-  review                  corruption, and visible accuracy score
-                          structure issues        
-  -----------------------------------------------------------------------
-
-### Interpreting results responsibly
-
--   Individual timings captured from a single run are observations, not
-    repeated-trial performance estimates.
--   Saved corpus-level results measure availability and latency unless a
-    separate ground-truth scoring process was performed.
--   Targeted synthetic-invoice field and table checks are diagnostic
-    tests; they should not be presented as overall parser accuracy.
--   Different sample sizes or denominators should be stated clearly and
-    should not be treated as directly equivalent.
--   A value appearing in extracted text does not prove it was assigned
-    to the correct row, column, transaction, or field.
--   Metrics that were not measured should be reported as unavailable,
-    not estimated.
-
-For a stronger future evaluation, use a fixed document set, verified
-ground-truth annotations, consistent parser configurations, multiple
-timing trials, explicit sample sizes, and separate scoring for field
-values, table cells, reading order, and text error rates where a
-reliable reference transcription exists.
+---
 
 ## Project structure
 
-The main areas of the repository are expected to include:
-
-``` text
+```text
 ParseBench/
-├── backend/                 # FastAPI application and backend logic
-│   ├── main.py              #   parse endpoint, parser registry, run saving
-│   ├── history.py           #   SQLite run history and stored documents
-│   ├── library_api.py       #   runs, documents, samples, agreement and report endpoints
-│   ├── agreement.py         #   where parsers read the same text, and agreement scores
-│   ├── recommend.py         #   the per-document parser recommendation
-│   ├── report.py            #   the one-page PDF report
-│   ├── doctype.py           #   digital, scanned or mixed PDF
-│   ├── costs.py             #   estimated price per page (edit to match your plan)
-│   └── samples.py           #   sample documents in documents/
-├── frontend/                # React + TypeScript + Vite application
-├── documents/               # Sample documents for testing parsers (git-ignored)
-├── data/                    # Your run history and document copies (git-ignored)
-├── parsers/                 # Parser-specific integration code, where applicable
-├── results/                 # Saved benchmark CSV files
-├── tests/                   # Backend unit tests (unittest)
-├── docs/superpowers/        # Designs and implementation plans
-├── requirements.txt         # Python dependencies
-├── .env.example             # Safe template for environment variables
-├── .gitignore
-└── README.md
+├── backend/
+│   ├── main.py               # parse endpoint, parser registry, time limits, run saving
+│   ├── boxes.py              # each parser's boxes → one shared format
+│   ├── history.py            # SQLite run history and stored documents
+│   ├── library_api.py        # runs, documents, agreement, recommendation and report endpoints
+│   ├── agreement.py          # where parsers read the same text, and agreement scores
+│   ├── recommend.py          # the per-document recommendation
+│   ├── report.py             # the one-page PDF report
+│   ├── doctype.py            # digital, scanned or mixed PDF
+│   ├── costs.py              # estimated price per page (edit to match your plan)
+│   ├── pages.py, annotate.py # page images, and boxes drawn on them
+│   └── benchmark_metrics.py  # batch results for the Benchmark page
+├── parsers/                  # one runner per parser
+├── frontend/src/
+│   ├── components/           # BoxViewer, CompareView, DocumentsView, RunsHistoryView, ...
+│   └── lib/                  # API client, agreement and recommendation helpers
+├── scripts/                  # batch benchmark, evaluation and README chart scripts
+├── results/                  # batch benchmark CSVs and the invoice answer key
+├── tests/                    # backend tests
+├── docs/
+│   ├── images/               # README charts and screenshots
+│   └── superpowers/          # design notes and implementation plans
+├── documents/                # sample documents (git-ignored)
+├── data/                     # your run history (git-ignored)
+├── requirements.txt
+└── .env.example
 ```
 
-The exact files may evolve as the project changes. Use the repository
-tree as the source of truth if a directory or file differs.
+---
 
 ## Troubleshooting
 
-### The frontend says "Failed to fetch"
+| Problem | What to check |
+|---|---|
+| The app says **Failed to fetch** | Is the backend running? Open http://127.0.0.1:8000/api/health. |
+| Port 5173 is taken | Vite picks another port: use the URL it prints. The backend accepts the app only on ports 5173 and 5174. |
+| The first Docling run is very slow | It is loading its models, which can take minutes the first time. Later runs are much faster. |
+| A parser stops after 10 minutes | That is the time limit. Docling keeps the finished pages as **Partial**; try fewer pages or a digital PDF. |
+| A cloud parser fails | Check the keys in `.env`, the endpoint, your quota and the network. The backend terminal shows the exact error. |
+| No boxes for a DOCX, XLSX or PPTX | Expected: Office files have no page geometry. Export them to PDF to see boxes. |
+| Azure reads only 2 pages | You are probably on the free (F0) tier, which reads only the first 2 pages. |
 
-1.  Confirm the backend is running.
-2.  Open http://127.0.0.1:8000/api/health.
-3.  Check the browser's Developer Tools → **Network** tab for the
-    failing request and response.
-4.  Check that FastAPI's CORS allowlist includes the frontend origin,
-    including the port (for example, `http://localhost:5173` or
-    `http://localhost:5174`).
+---
 
-### Port 5173 is already in use
+## Security and privacy
 
-Vite may choose another port. Open the URL shown in its terminal and
-make sure the backend CORS configuration allows that origin.
+- **Never commit `.env`.** It is git-ignored; only `.env.example`, with placeholders, is in the repository.
+- **Keys stay on the backend.** The frontend never sees them, and the Parsers page shows only the names of missing variables.
+- **Documents stay local** unless you pick a cloud parser, which uploads the file to that provider.
+- **Run history keeps a copy of every document you run** in `data/documents/`. Delete what you should not keep.
+- **If a key is ever exposed, revoke or rotate it.** Deleting it from the latest commit is not enough.
 
-### A parser fails or appears to hang
+---
 
-1.  Every parser stops at 10 minutes (see [Time limits](#time-limits)).
-    A run that stops there is saved as **Timed out** or, for Docling,
-    **Partial**.
-2.  Check the backend terminal for the actual exception or subprocess
-    output.
-3.  Verify that the document is valid, supported, and below the upload
-    limit.
-4.  Confirm local parser packages and command-line tools are installed.
-5.  For cloud parsers, verify credentials, endpoint, network access,
-    quotas, service status, and billing configuration.
-6.  Do not assume a generic frontend error proves that the uploaded
-    document is corrupt; inspect the backend response and logs.
+## Limitations and next steps
 
-### Historical benchmark metrics fail to load
+**Current limitations:**
+- Agreement needs at least two parsers with boxes, and it can't tell which of two different readings is right.
+- Large blocks, such as a whole table in one Docling or LlamaParse box, make agreement coarse: one wrong cell turns the whole block red.
+- The batch benchmark ran each document once, and Azure's research-paper results are limited by the free tier.
+- Boxes are available for PDFs and images only.
 
-Confirm that the expected CSV files exist in `results/` and that the
-backend can read them. Check the backend logs and browser Network tab
-for the precise error.
-
-## Security
-
--   **Never commit `.env` or real credentials.**
--   Commit `.env.example` only with placeholder values.
--   Do not put API keys in frontend code: frontend variables can be
-    exposed to users.
--   Use least-privilege cloud credentials and follow your organization's
-    approved secret-sharing process.
--   If a real key has been committed or exposed, revoke or rotate it;
-    deleting it from the latest commit is not enough.
--   Treat uploaded documents and extracted text as potentially
-    sensitive. Runs history keeps a copy of every document you run in
-    `data/documents/`; delete documents you should not keep.
--   Check `git status` and staged files before committing:
-
-``` bash
-git status
-git diff --cached
-```
-
-## Limitations and future improvements
-
-Possible next steps include:
-
--   Add a verified AWS Textract integration if required.
--   Standardize the ground-truth test set and scoring procedure.
--   Add repeated latency trials and clearer reporting of sample sizes.
--   Expand field-level and table-cell evaluation.
--   Improve parser error reporting and progress feedback for
-    long-running requests.
--   Document tested operating-system and dependency versions for
-    reproducibility.
-
-These are potential improvements, not claims that the features are
-already implemented.
+**Possible next steps:**
+- A small set of documents with verified answers, to measure accuracy as well as agreement.
+- Repeated timing runs, reported with their spread.
+- Scoring tables cell by cell.
+- Re-running the Azure benchmark on a paid tier.
+- An AWS Textract integration.

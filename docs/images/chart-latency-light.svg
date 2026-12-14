@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="354" viewBox="0 0 760 354" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="How long each parser took per document">
+<title>How long each parser took per document</title>
+<rect x="0.5" y="0.5" width="759" height="353" rx="8" fill="#ffffff" stroke="#d0d7de"/>
+<text x="24.0" y="34.0" font-size="16" fill="#191919" text-anchor="start" font-weight="600" >How long each parser took per document</text>
+<text x="24.0" y="54.0" font-size="12" fill="#666666" text-anchor="start" font-weight="400" >25 research papers from arXiv · seconds per document (lower is faster)</text>
+<line x1="174.0" x2="174.0" y1="76" y2="284" stroke="#c2c2c2" stroke-width="1"/>
+<text x="174.0" y="300.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">0 s</text>
+<line x1="283.2" x2="283.2" y1="76" y2="284" stroke="#e7e7e7" stroke-width="1"/>
+<text x="283.2" y="300.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">20 s</text>
+<line x1="392.4" x2="392.4" y1="76" y2="284" stroke="#e7e7e7" stroke-width="1"/>
+<text x="392.4" y="300.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">40 s</text>
+<line x1="501.6" x2="501.6" y1="76" y2="284" stroke="#e7e7e7" stroke-width="1"/>
+<text x="501.6" y="300.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">60 s</text>
+<line x1="610.8" x2="610.8" y1="76" y2="284" stroke="#e7e7e7" stroke-width="1"/>
+<text x="610.8" y="300.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">80 s</text>
+<line x1="720.0" x2="720.0" y1="76" y2="284" stroke="#e7e7e7" stroke-width="1"/>
+<text x="720.0" y="300.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400" style="font-variant-numeric: tabular-nums">100 s</text>
+<text x="24.0" y="100.0" font-size="13" fill="#191919" text-anchor="start" font-weight="600" >LiteParse</text>
+<text x="24.0" y="116.0" font-size="11" fill="#666666" text-anchor="start" font-weight="400" >25 papers</text>
+<circle cx="178.6" cy="95.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="187.5" cy="102.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="195.7" cy="108.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="196.2" cy="98.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="196.8" cy="105.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="197.7" cy="95.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="200.7" cy="102.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="201.5" cy="108.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="204.5" cy="98.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="204.8" cy="105.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="204.9" cy="95.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="205.1" cy="102.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="206.6" cy="108.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="213.3" cy="98.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="215.1" cy="105.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="221.2" cy="95.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="224.9" cy="102.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="247.0" cy="108.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="269.3" cy="98.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="269.9" cy="105.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="295.6" cy="95.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="309.8" cy="102.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="313.5" cy="108.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="373.1" cy="98.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="398.9" cy="105.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<line x1="206.6" x2="206.6" y1="85.0" y2="119.0" stroke="#191919" stroke-width="2" stroke-linecap="round"/>
+<text x="212.6" y="90.0" font-size="11" fill="#191919" text-anchor="start" font-weight="600" >median 6.0 s</text>
+<text x="24.0" y="152.0" font-size="13" fill="#191919" text-anchor="start" font-weight="600" >Docling</text>
+<text x="24.0" y="168.0" font-size="11" fill="#666666" text-anchor="start" font-weight="400" >25 papers</text>
+<circle cx="199.0" cy="147.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="202.5" cy="154.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="211.0" cy="160.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="218.6" cy="150.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="227.8" cy="157.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="229.7" cy="147.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="230.2" cy="154.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="239.1" cy="160.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="241.3" cy="150.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="246.3" cy="157.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="246.9" cy="147.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="252.3" cy="154.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="257.7" cy="160.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="271.0" cy="150.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="282.4" cy="157.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="287.0" cy="147.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="289.1" cy="154.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="290.6" cy="160.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="299.2" cy="150.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="314.8" cy="157.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="340.7" cy="147.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="342.1" cy="154.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="349.5" cy="160.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="362.5" cy="150.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="714.6" cy="157.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<line x1="257.7" x2="257.7" y1="137.0" y2="171.0" stroke="#191919" stroke-width="2" stroke-linecap="round"/>
+<text x="263.7" y="142.0" font-size="11" fill="#191919" text-anchor="start" font-weight="600" >median 15.3 s</text>
+<text x="24.0" y="204.0" font-size="13" fill="#191919" text-anchor="start" font-weight="600" >LlamaParse</text>
+<text x="24.0" y="220.0" font-size="11" fill="#666666" text-anchor="start" font-weight="400" >25 papers</text>
+<circle cx="207.7" cy="199.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="210.5" cy="206.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="227.1" cy="212.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="228.2" cy="202.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="228.9" cy="209.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="235.0" cy="199.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="235.6" cy="206.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="240.4" cy="212.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="247.9" cy="202.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="248.1" cy="209.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="251.7" cy="199.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="251.8" cy="206.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="252.7" cy="212.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="252.7" cy="202.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="252.9" cy="209.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="253.0" cy="199.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="255.4" cy="206.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="255.5" cy="212.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="257.6" cy="202.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="262.3" cy="209.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="266.6" cy="199.6" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="267.3" cy="206.0" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="288.2" cy="212.4" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="289.5" cy="202.8" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="388.6" cy="209.2" r="4.5" fill="#257de0" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<line x1="252.7" x2="252.7" y1="189.0" y2="223.0" stroke="#191919" stroke-width="2" stroke-linecap="round"/>
+<text x="258.7" y="194.0" font-size="11" fill="#191919" text-anchor="start" font-weight="600" >median 14.4 s</text>
+<text x="24.0" y="256.0" font-size="13" fill="#191919" text-anchor="start" font-weight="600" >Azure DI*</text>
+<text x="24.0" y="272.0" font-size="11" fill="#666666" text-anchor="start" font-weight="400" >23 papers</text>
+<circle cx="205.2" cy="251.6" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="213.3" cy="258.0" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="215.4" cy="264.4" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="215.5" cy="254.8" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="216.4" cy="261.2" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="216.4" cy="251.6" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="218.0" cy="258.0" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="218.5" cy="264.4" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="220.1" cy="254.8" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="221.6" cy="261.2" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="222.2" cy="251.6" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="222.8" cy="258.0" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="222.8" cy="264.4" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="224.5" cy="254.8" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="229.4" cy="261.2" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="233.1" cy="251.6" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="235.7" cy="258.0" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="236.8" cy="264.4" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="254.7" cy="254.8" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="263.2" cy="261.2" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="266.5" cy="251.6" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="266.5" cy="258.0" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<circle cx="278.1" cy="264.4" r="4.5" fill="#8f8f8f" fill-opacity="0.85" stroke="#ffffff" stroke-width="2"/>
+<line x1="222.8" x2="222.8" y1="241.0" y2="275.0" stroke="#191919" stroke-width="2" stroke-linecap="round"/>
+<text x="228.8" y="246.0" font-size="11" fill="#191919" text-anchor="start" font-weight="600" >median 8.9 s</text>
+<text x="24.0" y="322.0" font-size="11" fill="#666666" text-anchor="start" font-weight="400" >Each dot is one paper (9–42 pages), parsed once. The slowest LiteParse and Docling dots are the first paper of the batch,</text>
+<text x="24.0" y="338.0" font-size="11" fill="#666666" text-anchor="start" font-weight="400" >which includes loading the models.  * Azure returned only about the first 2 pages of each paper, so its times are not comparable.</text>
+</svg>

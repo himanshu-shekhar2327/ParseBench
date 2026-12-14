@@ -5,6 +5,11 @@ python-multipart
 python-dotenv
 pandas
 
+# Page images, thumbnails, scanned-PDF detection and the PDF report
+pypdfium2
+Pillow
+reportlab
+
 # Parser integrations
 liteparse
 docling
@@ -15,5 +20,3 @@ azure-ai-documentintelligence
 python-docx
 openpyxl
 python-pptx
-reportlab
-Pillow
