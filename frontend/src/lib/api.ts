@@ -15,6 +15,8 @@ export type Box = {
   kind: BoxKind
   level: BoxLevel
   text: string
+  /** OCR confidence 0..1, when the parser reports one (Azure words, LiteParse OCR lines and words). */
+  confidence?: number
 }
 
 export type ParseResult = {

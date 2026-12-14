@@ -5,6 +5,7 @@ Everything here reads from backend.history; nothing here runs a parser.
 
 from __future__ import annotations
 
+from datetime import date
 from functools import partial
 from pathlib import Path
 from urllib.parse import quote
@@ -14,8 +15,18 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from backend import history, samples
-from backend.annotate import STYLES, annotated_pdf, annotated_zip
-from backend.pages import UNSUPPORTED_MESSAGE, UnsupportedPagesFormat, render_pages, render_thumbnail
+from backend.agreement import compare_runs
+from backend.annotate import LONG_SIDE_PX, STYLES, annotated_pdf, annotated_zip, draw_agreement
+from backend.pages import (
+    PAGEABLE_EXTENSIONS,
+    UNSUPPORTED_MESSAGE,
+    UnsupportedPagesFormat,
+    iter_page_images,
+    render_pages,
+    render_thumbnail,
+)
+from backend.recommend import recommendation_for, report_inputs
+from backend.report import build_report
 
 router = APIRouter(prefix="/api")
 
@@ -126,6 +137,33 @@ async def annotated_run(
     return Response(content=content, media_type=media_type, headers={"Content-Disposition": _attachment(filename)})
 
 
+AGREEMENT_RUNS = "Pass 2 to 4 different run ids, like runs=12,13."
+
+
+def _run_ids(runs: str) -> list[int]:
+    try:
+        ids = [int(part) for part in runs.split(",")]
+    except ValueError:
+        raise HTTPException(status_code=400, detail=AGREEMENT_RUNS) from None
+    if not 2 <= len(ids) <= 4 or len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail=AGREEMENT_RUNS)
+    return ids
+
+
+@router.get("/agreement")
+def agreement(runs: str = ""):
+    """Where 2-4 saved runs of one document read the same text (see backend.agreement)."""
+    loaded = []
+    for run_id in _run_ids(runs):
+        run = history.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
+        loaded.append(run)
+    if len({run["document_id"] for run in loaded}) > 1:
+        raise HTTPException(status_code=400, detail="These runs are of different documents.")
+    return {"document_id": loaded[0]["document_id"], **compare_runs(loaded)}
+
+
 @router.get("/documents")
 def list_documents(q: str | None = None, format: str | None = None):
     documents, total_bytes = history.list_documents(q=q, format=format)
@@ -149,6 +187,47 @@ def stored_copy(document_id: str) -> tuple[dict, Path]:
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail=MISSING_COPY)
     return document, path
+
+
+@router.get("/documents/{document_id}/recommendation")
+def document_recommendation(document_id: str):
+    rec = recommendation_for(document_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=DOCUMENT_NOT_FOUND)
+    return rec
+
+
+def _first_page(document_id: str, extension: str, winner: dict | None):
+    """Page 1 of the stored copy with the winner's regions coloured, or None."""
+    path = history.document_path(document_id)
+    if path is None or not path.is_file() or extension.lower() not in PAGEABLE_EXTENSIONS:
+        return None
+    try:
+        page = next(iter(iter_page_images(path, 1, LONG_SIDE_PX)), None)
+    except Exception:
+        return None
+    if page is None or winner is None:
+        return page
+    statuses = {region["box_index"]: region["status"] for region in winner["regions"]}
+    indexes = [index for index in sorted(statuses) if winner["boxes"][index]["page"] == 1]
+    return draw_agreement(page, [winner["boxes"][index] for index in indexes],
+                          {position: statuses[index] for position, index in enumerate(indexes)})
+
+
+def _report(document_id: str) -> tuple[bytes, str]:
+    inputs = report_inputs(document_id)
+    if inputs is None:
+        raise HTTPException(status_code=404, detail=DOCUMENT_NOT_FOUND)
+    rec, winner = inputs
+    image = _first_page(document_id, Path(rec["filename"]).suffix, winner)
+    return build_report(rec, image, date.today().isoformat()), f"{Path(rec['filename']).stem}-parsebench-report.pdf"
+
+
+@router.get("/documents/{document_id}/report.pdf")
+async def document_report(document_id: str):
+    content, filename = await run_in_threadpool(_report, document_id)
+    return Response(content=content, media_type="application/pdf",
+                    headers={"Content-Disposition": _attachment(filename)})
 
 
 @router.get("/documents/{document_id}/file")

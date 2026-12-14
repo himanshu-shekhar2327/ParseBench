@@ -1,5 +1,7 @@
 // Calls for saved runs, documents, samples and parser status.
+import type { AgreementResult } from './agreement.ts'
 import { API, readJson, type PagesResult } from './api.ts'
+import type { Recommendation } from './recommend.ts'
 import {
   annotatedQuery,
   runsQueryString,
@@ -99,4 +101,17 @@ export function annotatedUrl(runId: number, opts: AnnotatedOptions): string {
 /** The annotated ZIP or PDF as a file; throws ApiError with the backend's message on failure. */
 export function annotatedFile(runId: number, opts: AnnotatedOptions, filename: string): Promise<File> {
   return fileFrom(`/api/runs/${runId}/annotated?${annotatedQuery(opts)}`, filename)
+}
+
+/** Where 2-4 saved runs of one document read the same text. */
+export function getAgreement(runIds: readonly number[]): Promise<AgreementResult> {
+  return getJson(`/api/agreement?runs=${runIds.join(',')}`)
+}
+
+export function getRecommendation(documentId: string): Promise<Recommendation> {
+  return getJson(`/api/documents/${documentId}/recommendation`)
+}
+
+export function reportUrl(documentId: string): string {
+  return `${API}/api/documents/${documentId}/report.pdf`
 }

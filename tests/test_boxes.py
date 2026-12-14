@@ -46,8 +46,17 @@ class MakeBoxTests(unittest.TestCase):
         self.assertIsNone(make_box(1, 700, 10, 800, 50, 612, 792, "text", "line", "x"))
 
     def test_truncates_text_and_handles_none(self):
-        self.assertEqual(len(make_box(1, 0, 0, 5, 5, 10, 10, "text", "line", "a" * 500)["text"]), 300)
+        self.assertEqual(len(make_box(1, 0, 0, 5, 5, 10, 10, "text", "line", "a" * 500)["text"]), 500)
         self.assertEqual(make_box(1, 0, 0, 5, 5, 10, 10, "figure", "block", None)["text"], "")
+
+    def test_keeps_text_up_to_5000_chars(self):
+        box = make_box(1, 0, 0, 10, 10, 100, 100, "text", "block", "x" * 6000)
+        self.assertEqual(len(box["text"]), 5000)
+
+    def test_confidence_only_when_given(self):
+        self.assertNotIn("confidence", make_box(1, 0, 0, 10, 10, 100, 100, "text", "word", "a"))
+        box = make_box(1, 0, 0, 10, 10, 100, 100, "text", "word", "a", confidence=0.91234)
+        self.assertEqual(box["confidence"], 0.9123)
 
 
 class HelperTests(unittest.TestCase):
@@ -75,8 +84,8 @@ def lp_block(kind, bbox, text=None, lines=None):
     return ns(kind=kind, text=text, lines=lines, bbox=bbox)
 
 
-def lp_item(text, x, y, w, h, words=()):
-    return ns(text=text, x=x, y=y, width=w, height=h, words=list(words))
+def lp_item(text, x, y, w, h, words=(), confidence=None):
+    return ns(text=text, x=x, y=y, width=w, height=h, words=list(words), confidence=confidence)
 
 
 def lp_word(text, x, y, w, h):
@@ -141,6 +150,16 @@ class LiteParseTests(unittest.TestCase):
         self.assertEqual(liteparse_table_count(ns(pages=[page1, page2])), 2)
         no_blocks = ns(pages=[ns(page_num=1, width=612, height=792, text_items=[], blocks=None)])
         self.assertIsNone(liteparse_table_count(no_blocks))
+
+    def test_ocr_confidence_on_lines_and_words(self):
+        page = ns(page_num=1, width=612, height=792, blocks=None, text_items=[
+            lp_item("Total 12", 10, 10, 100, 20, confidence=0.62,
+                    words=[lp_word("Total", 10, 10, 50, 20), lp_word("12", 70, 10, 40, 20)]),
+            lp_item("native", 10, 40, 100, 20, words=[lp_word("native", 10, 40, 100, 20)]),
+        ])
+        boxes = boxes_from_liteparse(ns(pages=[page]))
+        self.assertEqual([b.get("confidence") for b in boxes], [0.62, 0.62, 0.62, None, None])
+        self.assertNotIn("confidence", boxes[3])
 
 
 def dl_item(label, prov, text=None):
@@ -211,6 +230,15 @@ class DoclingTests(unittest.TestCase):
         layers = {str(getattr(layer, "value", layer)) for layer in doc.iterate_kwargs["included_content_layers"]}
         self.assertIn("furniture", layers)
         self.assertIn("body", layers)
+
+    def test_table_text_from_cells(self):
+        def cell(row, col, text):
+            return ns(start_row_offset_idx=row, start_col_offset_idx=col, text=text)
+
+        table = dl_item("table", [dl_prov(1, 10, 10, 100, 30, "TOPLEFT")])
+        table.data = ns(table_cells=[cell(1, 0, "B"), cell(0, 1, "Qty"), cell(0, 0, "Item"), cell(1, 1, "2")])
+        boxes = boxes_from_docling(DoclingDoc([table], dl_pages()))
+        self.assertEqual(boxes[0]["text"], "Item Qty\nB 2")
 
     def test_multiple_prov_entries_and_missing_page(self):
         doc = DoclingDoc([
@@ -337,6 +365,14 @@ class AzureTests(unittest.TestCase):
                          [("table", "Table 3×2"), ("figure", "Figure 1: logo"), ("figure", "")])
         self.assertEqual(azure_table_count(result), 1)
         self.assertEqual(azure_table_count(azure_fixture()), 0)
+
+    def test_word_confidence(self):
+        result = azure_fixture()
+        result.pages[0].words = [ns(content="INVOICE", polygon=WORD_POLY, confidence=0.5)]
+        result.pages[0].lines = [ns(content="INVOICE", polygon=LINE_POLY)]
+        boxes = boxes_from_azure(result)
+        self.assertEqual(find(boxes, level="word")[0]["confidence"], 0.5)
+        self.assertTrue(all("confidence" not in b for b in boxes if b["level"] != "word"))
 
     def test_region_on_unknown_page_skipped(self):
         result = azure_fixture()

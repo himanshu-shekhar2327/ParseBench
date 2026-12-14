@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend import history
-from backend.annotate import annotated_pdf, annotated_zip, draw_boxes
+from backend.annotate import annotated_pdf, annotated_zip, draw_agreement, draw_boxes
 from backend.main import app
 from tests.helpers import make_pdf, pdf_bytes
 
@@ -42,6 +42,15 @@ class DrawBoxesTests(unittest.TestCase):
         inside = drawn.getpixel((100, 100))
         self.assertNotEqual(inside, WHITE)  # the 12 % tint
         self.assertGreater(min(inside), 200)
+
+    def test_draw_agreement_colours(self):
+        image = Image.new("RGB", (200, 200), "white")
+        boxes = [box(0.1, 0.1, 0.4, 0.4), box(0.6, 0.6, 0.9, 0.9), box(0.1, 0.6, 0.4, 0.9)]
+        drawn = draw_agreement(image, boxes, {0: "agree", 1: "disagree"})
+        self.assertEqual(drawn.getpixel((20, 50)), (0x10, 0xB9, 0x81))   # agree: green
+        self.assertEqual(drawn.getpixel((120, 150)), (0xEF, 0x44, 0x44))  # disagree: red
+        self.assertEqual(drawn.getpixel((20, 150)), (0x94, 0xA3, 0xB8))   # no status: grey
+        self.assertEqual(image.getpixel((20, 50)), WHITE)
 
 
 class PackageTests(unittest.TestCase):

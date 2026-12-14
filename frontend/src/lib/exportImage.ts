@@ -37,8 +37,9 @@ function drawBoxes(
   width: number,
   height: number,
   style: BoxStyle = 'kind',
+  colorOf?: (box: Box) => string,
 ) {
-  if (style === 'black') {
+  if (style === 'black' && !colorOf) {
     // Thin black outlines, no fill, no labels: the same width the backend draws.
     ctx.lineWidth = Math.max(2, Math.round(Math.max(width, height) / 800))
     ctx.strokeStyle = '#000000'
@@ -51,7 +52,7 @@ function drawBoxes(
   ctx.lineWidth = 2
   for (const box of boxes) {
     const rect = toPixelRect(box, width, height)
-    const color = KIND_COLORS[box.kind]
+    const color = colorOf ? colorOf(box) : KIND_COLORS[box.kind]
     ctx.fillStyle = withAlpha(color, 0.12)
     ctx.strokeStyle = color
     ctx.fillRect(x + rect.x, y + rect.y, rect.w, rect.h)
@@ -89,15 +90,21 @@ function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   return ctx
 }
 
-/** One page image with its boxes, at the page image's own resolution. */
-export async function exportPagePng(page: PageImage, boxes: Box[], filename: string, style: BoxStyle = 'kind'): Promise<void> {
+/** One page image with its boxes, at the page image's own resolution. `colorOf` overrides the kind colours (agreement mode). */
+export async function exportPagePng(
+  page: PageImage,
+  boxes: Box[],
+  filename: string,
+  style: BoxStyle = 'kind',
+  colorOf?: (box: Box) => string,
+): Promise<void> {
   const image = await loadImage(page.image)
   const canvas = document.createElement('canvas')
   canvas.width = page.width_px
   canvas.height = page.height_px
   const ctx = context(canvas)
   ctx.drawImage(image, 0, 0, page.width_px, page.height_px)
-  drawBoxes(ctx, boxes, 0, 0, page.width_px, page.height_px, style)
+  drawBoxes(ctx, boxes, 0, 0, page.width_px, page.height_px, style, colorOf)
   await download(canvas, filename)
 }
 

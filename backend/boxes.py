@@ -22,7 +22,10 @@ from typing import Any, Iterable
 
 KINDS = ("title", "text", "table", "figure", "list", "header_footer", "other")
 LEVELS = ("block", "line", "word")
-MAX_TEXT_CHARS = 300
+# Long enough that a block's text can be compared across parsers. Runs saved
+# before this was raised were cut at OLD_MAX_TEXT_CHARS.
+MAX_TEXT_CHARS = 5000
+OLD_MAX_TEXT_CHARS = 300
 
 _SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
 _HTML_TABLE = re.compile(r"<table\b", re.IGNORECASE)
@@ -48,11 +51,13 @@ def make_box(
     kind: str,
     level: str,
     text: str | None,
+    confidence: float | None = None,
 ) -> dict | None:
     """Normalise one absolute, top-left-origin rectangle to page fractions.
 
     Returns None when the page size is unusable or the box has no area after
-    clamping to the page.
+    clamping to the page. `confidence` (0-1, from the parser's OCR) is kept
+    only when the parser gave one.
     """
     try:
         width = float(page_width)
@@ -70,7 +75,7 @@ def make_box(
     if nx1 - nx0 <= 0 or ny1 - ny0 <= 0:
         return None
 
-    return {
+    box = {
         "page": int(page),
         "x0": round(nx0, 4),
         "y0": round(ny0, 4),
@@ -80,6 +85,12 @@ def make_box(
         "level": level,
         "text": (text or "")[:MAX_TEXT_CHARS],
     }
+    if confidence is not None:
+        try:
+            box["confidence"] = round(float(confidence), 4)
+        except (TypeError, ValueError):
+            pass
+    return box
 
 
 def _append(boxes: list[dict], box: dict | None) -> None:
@@ -147,12 +158,12 @@ _LITEPARSE_KINDS = {
 }
 
 
-def _rect_box(page, rect, width, height, kind, level, text):
+def _rect_box(page, rect, width, height, kind, level, text, confidence=None):
     x, y = getattr(rect, "x", None), getattr(rect, "y", None)
     w, h = getattr(rect, "width", None), getattr(rect, "height", None)
     if None in (x, y, w, h):
         return None
-    return make_box(page, x, y, x + w, y + h, width, height, kind, level, text)
+    return make_box(page, x, y, x + w, y + h, width, height, kind, level, text, confidence)
 
 
 def boxes_from_liteparse(result: Any) -> list[dict]:
@@ -173,11 +184,13 @@ def boxes_from_liteparse(result: Any) -> list[dict]:
                                      _LITEPARSE_KINDS.get(kind, "other"), "block", text))
 
         for item in getattr(page, "text_items", None) or []:
+            # OCR'd lines carry a confidence; native PDF text has None.
+            confidence = getattr(item, "confidence", None)
             _append(boxes, _rect_box(number, item, width, height, "text", "line",
-                                     getattr(item, "text", "")))
+                                     getattr(item, "text", ""), confidence))
             for word in getattr(item, "words", None) or []:
                 _append(boxes, _rect_box(number, word, width, height, "text", "word",
-                                         getattr(word, "text", "")))
+                                         getattr(word, "text", ""), confidence))
 
     return boxes
 
@@ -223,6 +236,20 @@ def _docling_items(document: Any):
     return document.iterate_items(included_content_layers=set(ContentLayer))
 
 
+def _docling_table_text(item: Any) -> str:
+    """A table's cell text, row by row (cells in a row joined by spaces)."""
+    cells = getattr(getattr(item, "data", None), "table_cells", None) or []
+    rows: dict[int, list[tuple[int, str]]] = {}
+    for cell in cells:
+        row = getattr(cell, "start_row_offset_idx", 0) or 0
+        col = getattr(cell, "start_col_offset_idx", 0) or 0
+        rows.setdefault(row, []).append((col, getattr(cell, "text", "") or ""))
+    return "\n".join(
+        " ".join(text for _col, text in sorted(rows[row], key=lambda cell: cell[0]) if text)
+        for row in sorted(rows)
+    )
+
+
 def boxes_from_docling(document: Any) -> list[dict]:
     """One block box per provenance entry of every Docling document item."""
     boxes: list[dict] = []
@@ -231,7 +258,7 @@ def boxes_from_docling(document: Any) -> list[dict]:
     for item, _level in _docling_items(document):
         label = str(_value(getattr(item, "label", "")) or "").lower()
         kind = _DOCLING_KINDS.get(label, "other")
-        text = getattr(item, "text", None) or ""
+        text = getattr(item, "text", None) or _docling_table_text(item)
 
         for prov in getattr(item, "prov", None) or []:
             page_no = getattr(prov, "page_no", None)
@@ -334,13 +361,13 @@ _AZURE_ROLES = {
 }
 
 
-def _polygon_box(page_number, polygon, page_sizes, kind, level, text):
+def _polygon_box(page_number, polygon, page_sizes, kind, level, text, confidence=None):
     size = page_sizes.get(page_number)
     if size is None or not polygon or len(polygon) < 4:
         return None
     xs, ys = polygon[0::2], polygon[1::2]
     return make_box(page_number, min(xs), min(ys), max(xs), max(ys),
-                    size[0], size[1], kind, level, text)
+                    size[0], size[1], kind, level, text, confidence)
 
 
 def _region_boxes(boxes, element, page_sizes, kind, text):
@@ -381,7 +408,8 @@ def boxes_from_azure(result: Any) -> list[dict]:
                                         "text", "line", getattr(line, "content", "")))
         for word in getattr(page, "words", None) or []:
             _append(boxes, _polygon_box(number, getattr(word, "polygon", None), page_sizes,
-                                        "text", "word", getattr(word, "content", "")))
+                                        "text", "word", getattr(word, "content", ""),
+                                        getattr(word, "confidence", None)))
 
     return boxes
 

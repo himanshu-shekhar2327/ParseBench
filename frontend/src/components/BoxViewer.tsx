@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Download, Eye, EyeOff } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Eye, EyeOff, TriangleAlert, X } from 'lucide-react'
 
 import type { Box, BoxKind, BoxLevel, PageImage } from '../lib/api'
+import {
+  AGREEMENT_COLORS,
+  AGREEMENT_LABELS,
+  AGREEMENT_NOTE,
+  AGREEMENT_ORDER,
+  LOW_CONFIDENCE,
+  differingNumbers,
+  lowConfidence,
+  numberToken,
+  statusByBox,
+  type AgreementRegion,
+  type AgreementStatus,
+  type RunAgreement,
+} from '../lib/agreement'
 import {
   KIND_COLORS,
   KIND_LABELS,
@@ -16,11 +30,16 @@ import { exportPagePng, saveBlob, type BoxStyle } from '../lib/exportImage'
 import { annotatedFile } from '../lib/libraryApi'
 
 type Zoom = 'fit' | 'actual' | 'large'
+type ViewStyle = BoxStyle | 'agreement'
 
-const STYLES: { value: BoxStyle; label: string }[] = [
+const STYLES: { value: ViewStyle; label: string }[] = [
   { value: 'kind', label: 'By type' },
   { value: 'black', label: 'Black' },
 ]
+const AGREEMENT_STYLE: { value: ViewStyle; label: string } = { value: 'agreement', label: 'Agreement' }
+
+const LOW_CONFIDENCE_COLOR = '#ef4444'
+const NO_HIDDEN: ReadonlySet<BoxKind> = new Set()
 
 /** The backend's page cap for the all-pages downloads. */
 const DOWNLOAD_PAGE_CAP = 100
@@ -48,6 +67,10 @@ export type BoxViewerProps = {
   runId?: number | null
   /** The document's total page count, when more pages exist than were rendered. */
   totalPages?: number | null
+  /** This run's agreement with the other runs; enables the Agreement colour mode. */
+  agreement?: RunAgreement | null
+  /** Names for the runs in the readings panel, keyed by run id. */
+  runLabels?: Record<string, string>
 }
 
 function Segmented<T extends string>({
@@ -73,6 +96,66 @@ function Segmented<T extends string>({
   )
 }
 
+function plural(count: number, word: string) {
+  return `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`
+}
+
+/** A reading with the numbers that differ between parsers in bold. */
+function Reading({ text, differ }: { text: string; differ: ReadonlySet<string> }) {
+  if (!text) return <span className="italic text-slate-400">(no text here)</span>
+  return (
+    <>
+      {text.split(/(\s+)/).map((part, index) => {
+        const number = numberToken(part)
+        return number !== null && differ.has(number)
+          ? <strong key={index} className="font-bold text-rose-700">{part}</strong>
+          : <span key={index}>{part}</span>
+      })}
+    </>
+  )
+}
+
+function ReadingsPanel({
+  region, ownRunId, runLabels, onClose,
+}: {
+  region: AgreementRegion | undefined
+  ownRunId: number
+  runLabels?: Record<string, string>
+  onClose: () => void
+}) {
+  const status: AgreementStatus = region?.status ?? 'unchecked'
+  const readings = region?.readings
+  const differ = readings ? differingNumbers(readings) : new Set<string>()
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3 text-[11px] leading-4 shadow-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-bold text-slate-800">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: AGREEMENT_COLORS[status] }} />
+          {AGREEMENT_LABELS[status]}
+          {region?.numbers_differ && <span className="font-semibold text-rose-700">· numbers differ</span>}
+        </span>
+        <button aria-label="Close readings" onClick={onClose} className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={13} /></button>
+      </div>
+      {readings ? (
+        <dl className="mt-2 space-y-1.5">
+          {Object.entries(readings).map(([runId, text]) => (
+            <div key={runId}>
+              <dt className="font-semibold text-slate-500">
+                {runLabels?.[runId] ?? `Run ${runId}`}{Number(runId) === ownRunId && ' (this one)'}
+              </dt>
+              <dd className="text-slate-800"><Reading text={text} differ={differ} /></dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="mt-1.5 text-slate-500">
+          {status === 'agree' ? 'The other parsers read the same text here.' : 'Too little text here to compare.'}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export default function BoxViewer({
   pages,
   boxes,
@@ -84,6 +167,8 @@ export default function BoxViewer({
   downloadName = 'page',
   runId = null,
   totalPages = null,
+  agreement = null,
+  runLabels,
 }: BoxViewerProps) {
   const [internalPage, setInternalPage] = useState(1)
   const [chosenLevel, setChosenLevel] = useState<BoxLevel | null>(null)
@@ -91,18 +176,33 @@ export default function BoxViewer({
   const [hovered, setHovered] = useState<Box | null>(null)
   const [selected, setSelected] = useState<Box | null>(null)
   const [zoom, setZoom] = useState<Zoom>('fit')
-  const [boxStyle, setBoxStyle] = useState<BoxStyle>('kind')
+  const [chosenStyle, setChosenStyle] = useState<ViewStyle>('kind')
+  const [lowConfidenceOn, setLowConfidenceOn] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [exporting, setExporting] = useState<'' | 'png' | 'zip' | 'pdf'>('')
   const [exportError, setExportError] = useState('')
   const listRef = useRef<HTMLOListElement>(null)
 
+  const hasAgreement = !!agreement && agreement.regions.length > 0
+  const agreementOn = chosenStyle === 'agreement' && hasAgreement
+  const boxStyle: BoxStyle = chosenStyle === 'agreement' ? 'kind' : chosenStyle
+  const regions = useMemo(() => statusByBox(agreement?.regions ?? []), [agreement])
+  const indexOf = useMemo(() => new Map(boxes.map((box, index) => [box, index])), [boxes])
+  const low = useMemo(() => lowConfidence(boxes), [boxes])
+  const lowOn = lowConfidenceOn && low !== null && !agreementOn
+
   const pageCount = pages.length
   const page = Math.min(Math.max(controlledPage ?? internalPage, 1), Math.max(pageCount, 1))
   const pageImage = pages.find((p) => p.page === page) ?? pages[0]
-  const level = chosenLevel && levels.includes(chosenLevel) ? chosenLevel : defaultLevel(levels)
+  // Agreement regions are the run's coarsest boxes; low-confidence values sit on its finest.
+  const level = agreementOn
+    ? defaultLevel(levels)
+    : lowOn
+      ? low!.level
+      : chosenLevel && levels.includes(chosenLevel) ? chosenLevel : defaultLevel(levels)
+  const activeHidden = agreementOn ? NO_HIDDEN : hidden
 
-  const shown = useMemo(() => visibleBoxes(boxes, page, level, hidden), [boxes, page, level, hidden])
+  const shown = useMemo(() => visibleBoxes(boxes, page, level, activeHidden), [boxes, page, level, activeHidden])
   const levelBoxes = useMemo(() => boxes.filter((b) => b.level === level), [boxes, level])
   const kindsPresent = KIND_ORDER.filter((kind) => levelBoxes.some((b) => b.kind === kind))
   const activeSelected = selected && shown.includes(selected) ? selected : null
@@ -113,6 +213,35 @@ export default function BoxViewer({
     const index = shown.indexOf(activeSelected)
     listRef.current.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [activeSelected, shown])
+
+  function regionOf(box: Box): AgreementRegion | undefined {
+    const index = indexOf.get(box)
+    return index === undefined ? undefined : regions.get(index)
+  }
+
+  function statusOf(box: Box): AgreementStatus {
+    return regionOf(box)?.status ?? 'unchecked'
+  }
+
+  function isLow(box: Box): boolean {
+    return lowOn && box.confidence !== undefined && box.confidence < LOW_CONFIDENCE
+  }
+
+  function colorOf(box: Box): string {
+    if (agreementOn) return AGREEMENT_COLORS[statusOf(box)]
+    if (isLow(box)) return LOW_CONFIDENCE_COLOR
+    return boxStyle === 'black' ? '#000000' : KIND_COLORS[box.kind]
+  }
+
+  function chooseStyle(style: ViewStyle) {
+    setChosenStyle(style)
+    if (style === 'agreement') setLowConfidenceOn(false)
+  }
+
+  function toggleLowConfidence() {
+    if (!lowConfidenceOn && chosenStyle === 'agreement') setChosenStyle('kind')
+    setLowConfidenceOn(!lowConfidenceOn)
+  }
 
   function goTo(next: number) {
     const clamped = Math.min(Math.max(next, 1), pageCount)
@@ -135,7 +264,7 @@ export default function BoxViewer({
     setExporting('png')
     setExportError('')
     try {
-      await exportPagePng(pageImage, shown, `${downloadName}-page-${page}.png`, boxStyle)
+      await exportPagePng(pageImage, shown, `${downloadName}-page-${page}.png`, boxStyle, agreementOn || lowOn ? colorOf : undefined)
     } catch (e) {
       setExportError(e instanceof Error ? e.message : 'Could not save the PNG.')
     } finally {
@@ -151,7 +280,7 @@ export default function BoxViewer({
     setExportError('')
     const filename = `${downloadName}-bbox.${format}`
     try {
-      const file = await annotatedFile(runId, { format, style: boxStyle, level, hidden: [...hidden] }, filename)
+      const file = await annotatedFile(runId, { format, style: boxStyle, level, hidden: [...activeHidden] }, filename)
       saveBlob(file, filename)
     } catch (e) {
       setExportError(e instanceof Error ? e.message : 'Could not prepare the download.')
@@ -176,6 +305,12 @@ export default function BoxViewer({
     compact || zoom === 'fit' ? '100%' : `${zoom === 'actual' ? pageImage.width_px : pageImage.width_px * 1.5}px`
 
   const levelOptions = LEVEL_ORDER.filter((l) => levels.includes(l)).map((l) => ({ value: l, label: LEVEL_LABELS[l] }))
+  const styleOptions = hasAgreement ? [...STYLES, AGREEMENT_STYLE] : STYLES
+  const styleNote = agreementOn
+    ? 'This page: agreement colours · All pages: coloured by type'
+    : boxStyle === 'black' ? 'Black outlines' : 'Coloured by type'
+  const statusCounts = AGREEMENT_ORDER.map((status) => ({ status, count: shown.filter((b) => statusOf(b) === status).length }))
+  const pill = compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'
 
   return (
     <div className={compact ? 'space-y-2' : 'space-y-3'}>
@@ -188,11 +323,21 @@ export default function BoxViewer({
             <button aria-label="Next page" disabled={page >= pageCount} onClick={() => goTo(page + 1)} className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronRight size={15} /></button>
           </div>
         )}
-        {levelOptions.length > 1 && level && (
+        {levelOptions.length > 1 && level && !agreementOn && !lowOn && (
           <Segmented small={compact} options={levelOptions} value={level} onChange={setChosenLevel} />
         )}
         {!compact && <Segmented options={ZOOMS} value={zoom} onChange={setZoom} />}
-        <Segmented small={compact} options={STYLES} value={boxStyle} onChange={setBoxStyle} />
+        <Segmented small={compact} options={styleOptions} value={agreementOn ? 'agreement' : boxStyle} onChange={chooseStyle} />
+        {low && (
+          <button
+            onClick={toggleLowConfidence}
+            aria-pressed={lowOn}
+            title={`Outline ${LEVEL_LABELS[low.level].toLowerCase()} the parser read with under ${LOW_CONFIDENCE * 100}% confidence`}
+            className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition ${compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'} ${lowOn ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'}`}
+          >
+            <TriangleAlert size={compact ? 11 : 12} /> Low confidence
+          </button>
+        )}
         <div className="relative ml-auto">
           <button
             onClick={() => setMenuOpen((open) => !open)}
@@ -223,7 +368,7 @@ export default function BoxViewer({
                   </>
                 )}
                 <p className="border-t border-slate-100 px-3 py-1.5 text-[10px] text-slate-400">
-                  {boxStyle === 'black' ? 'Black outlines' : 'Coloured by type'} · {level ? LEVEL_LABELS[level].toLowerCase() : 'no boxes'} · shown types only
+                  {styleNote} · {level ? LEVEL_LABELS[level].toLowerCase() : 'no boxes'}{agreementOn ? '' : ' · shown types only'}
                 </p>
               </div>
             </>
@@ -231,9 +376,30 @@ export default function BoxViewer({
         </div>
       </div>
       {exportError && <p role="alert" className="text-[11px] font-medium text-rose-600">{exportError}</p>}
+      {lowOn && (
+        <p className="text-[11px] font-medium text-rose-700">
+          {plural(low!.count, low!.level)} under {LOW_CONFIDENCE * 100}% confidence{low!.count > 0 && ', outlined in red'}.
+        </p>
+      )}
 
-      {/* Legend = kind toggles */}
-      {kindsPresent.length > 0 && (
+      {/* Legend: agreement statuses, or kind toggles */}
+      {agreementOn ? (
+        <div className="space-y-1">
+          <div className="flex flex-wrap gap-1.5">
+            {statusCounts.map(({ status, count }) => (
+              <span key={status} className={`inline-flex items-center gap-1.5 rounded-full font-semibold text-slate-800 ${pill}`} style={{ backgroundColor: `${AGREEMENT_COLORS[status]}1f` }}>
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: AGREEMENT_COLORS[status] }} />
+                {AGREEMENT_LABELS[status]}
+                <span className="tabular-nums text-slate-500">{count}</span>
+              </span>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-500">{AGREEMENT_NOTE} Click a block to compare the readings.</p>
+          {agreement?.truncated && (
+            <p className="text-[10px] font-medium text-amber-700">Saved before full text was kept. Run this parser again for a full comparison.</p>
+          )}
+        </div>
+      ) : kindsPresent.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {kindsPresent.map((kind) => {
             const off = hidden.has(kind)
@@ -243,7 +409,7 @@ export default function BoxViewer({
                 key={kind}
                 onClick={() => toggleKind(kind)}
                 aria-pressed={!off}
-                className={`inline-flex items-center gap-1.5 rounded-full border font-semibold transition ${compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'} ${off ? 'border-slate-200 bg-white text-slate-400' : 'border-transparent text-slate-800'}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border font-semibold transition ${pill} ${off ? 'border-slate-200 bg-white text-slate-400' : 'border-transparent text-slate-800'}`}
                 style={off ? undefined : { backgroundColor: `${KIND_COLORS[kind]}1f` }}
               >
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: off ? '#cbd5e1' : KIND_COLORS[kind] }} />
@@ -274,8 +440,8 @@ export default function BoxViewer({
             >
               {shown.map((box, index) => {
                 const rect = toPixelRect(box, pageImage.width_px, pageImage.height_px)
-                const black = boxStyle === 'black'
-                const color = black ? '#000000' : KIND_COLORS[box.kind]
+                const black = boxStyle === 'black' && !agreementOn && !isLow(box)
+                const color = colorOf(box)
                 const isSelected = box === activeSelected
                 const isHovered = box === activeHovered
                 return (
@@ -289,7 +455,7 @@ export default function BoxViewer({
                     // Black mode has no fill; a zero-opacity fill still catches hover and clicks.
                     fillOpacity={black ? (isSelected ? 0.12 : isHovered ? 0.06 : 0) : isSelected ? 0.3 : isHovered ? 0.22 : 0.12}
                     stroke={color}
-                    strokeWidth={isSelected ? 3.5 : isHovered ? 2.5 : compact || black ? 1.25 : 2}
+                    strokeWidth={isSelected ? 3.5 : isHovered || isLow(box) ? 2.5 : compact || black ? 1.25 : 2}
                     vectorEffect="non-scaling-stroke"
                     className="cursor-pointer transition-[fill-opacity]"
                     onMouseEnter={() => setHovered(box)}
@@ -308,9 +474,12 @@ export default function BoxViewer({
                   bottom: activeHovered.y1 > 0.85 ? `calc(${(1 - activeHovered.y0) * 100}% + 4px)` : undefined,
                 }}
               >
-                <span className="font-semibold" style={{ color: KIND_COLORS[activeHovered.kind] }}>
-                  {KIND_LABELS[activeHovered.kind]}
+                <span className="font-semibold" style={{ color: agreementOn ? AGREEMENT_COLORS[statusOf(activeHovered)] : KIND_COLORS[activeHovered.kind] }}>
+                  {agreementOn ? AGREEMENT_LABELS[statusOf(activeHovered)] : KIND_LABELS[activeHovered.kind]}
                 </span>
+                {activeHovered.confidence !== undefined && (
+                  <span className="ml-1.5 text-slate-300">{Math.round(activeHovered.confidence * 100)}% confidence</span>
+                )}
                 {activeHovered.text && <span className="block text-slate-200">{activeHovered.text.slice(0, 160)}</span>}
               </div>
             )}
@@ -338,7 +507,7 @@ export default function BoxViewer({
                     onMouseLeave={() => setHovered(null)}
                     className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] leading-4 transition ${box === activeSelected ? 'bg-indigo-50 ring-1 ring-indigo-200' : 'hover:bg-slate-50'}`}
                   >
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: KIND_COLORS[box.kind] }} />
+                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: agreementOn || isLow(box) ? colorOf(box) : KIND_COLORS[box.kind] }} />
                     <span className={`line-clamp-2 ${box.text ? 'text-slate-700' : 'italic text-slate-400'}`}>
                       {box.text || `(${KIND_LABELS[box.kind].toLowerCase()}, no text)`}
                     </span>
@@ -349,6 +518,15 @@ export default function BoxViewer({
           </div>
         )}
       </div>
+
+      {agreementOn && activeSelected && agreement && (
+        <ReadingsPanel
+          region={regionOf(activeSelected)}
+          ownRunId={agreement.run_id}
+          runLabels={runLabels}
+          onClose={() => setSelected(null)}
+        />
+      )}
     </div>
   )
 }

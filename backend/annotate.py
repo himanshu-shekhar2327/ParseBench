@@ -28,6 +28,13 @@ KIND_COLORS = {
     "header_footer": "#94a3b8",
     "other": "#64748b",
 }
+# Same values as frontend/src/lib/agreement.ts AGREEMENT_COLORS.
+AGREEMENT_COLORS = {
+    "agree": "#10b981",
+    "mixed": "#f59e0b",
+    "disagree": "#ef4444",
+    "unchecked": "#94a3b8",
+}
 STYLES = ("black", "kind")
 FILL_ALPHA = round(255 * 0.12)
 # Same long side as the viewer's page images, so downloads match the screen.
@@ -49,26 +56,40 @@ def _rect(box: dict, width: int, height: int) -> tuple[int, int, int, int]:
     return x0, y0, x1, y1
 
 
+def _draw(image: Image.Image, boxes: list[dict], colors: list[tuple[int, int, int]], tint: bool) -> Image.Image:
+    """A new RGB image with each box outlined in its colour (and lightly filled when `tint`)."""
+    drawn = image.convert("RGB")  # always a new image, even when already RGB
+    line_width = max(2, round(max(drawn.size) / 800))
+    rects = [_rect(box, drawn.width, drawn.height) for box in boxes]
+
+    if tint and rects:
+        overlay = Image.new("RGBA", drawn.size, (0, 0, 0, 0))
+        fill = ImageDraw.Draw(overlay)
+        for rect, color in zip(rects, colors):
+            fill.rectangle(rect, fill=(*color, FILL_ALPHA))
+        drawn = Image.alpha_composite(drawn.convert("RGBA"), overlay).convert("RGB")
+
+    pen = ImageDraw.Draw(drawn)
+    for rect, color in zip(rects, colors):
+        pen.rectangle(rect, outline=color, width=line_width)
+    return drawn
+
+
 def draw_boxes(image: Image.Image, boxes: list[dict], style: str) -> Image.Image:
     """A new RGB image with the boxes drawn on it; ``image`` is not changed."""
     if style not in STYLES:
         raise ValueError("Unknown style.")
-    drawn = image.convert("RGB")  # always a new image, even when already RGB
-    line_width = max(2, round(max(drawn.size) / 800))
-    rects = [(_rect(box, drawn.width, drawn.height), box) for box in boxes]
+    if style == "black":
+        return _draw(image, boxes, [(0, 0, 0)] * len(boxes), tint=False)
+    colors = [_rgb(KIND_COLORS.get(box["kind"], KIND_COLORS["other"])) for box in boxes]
+    return _draw(image, boxes, colors, tint=True)
 
-    if style == "kind" and rects:
-        overlay = Image.new("RGBA", drawn.size, (0, 0, 0, 0))
-        tint = ImageDraw.Draw(overlay)
-        for rect, box in rects:
-            tint.rectangle(rect, fill=(*_rgb(KIND_COLORS.get(box["kind"], KIND_COLORS["other"])), FILL_ALPHA))
-        drawn = Image.alpha_composite(drawn.convert("RGBA"), overlay).convert("RGB")
 
-    pen = ImageDraw.Draw(drawn)
-    for rect, box in rects:
-        color = (0, 0, 0) if style == "black" else _rgb(KIND_COLORS.get(box["kind"], KIND_COLORS["other"]))
-        pen.rectangle(rect, outline=color, width=line_width)
-    return drawn
+def draw_agreement(image: Image.Image, boxes: list[dict], statuses: dict[int, str]) -> Image.Image:
+    """The boxes coloured by agreement status (keyed by index into `boxes`); no status is grey."""
+    colors = [_rgb(AGREEMENT_COLORS.get(statuses.get(index, "unchecked"), AGREEMENT_COLORS["unchecked"]))
+              for index in range(len(boxes))]
+    return _draw(image, boxes, colors, tint=True)
 
 
 def _annotated_pages(path: Path, boxes: list[dict], style: str, max_pages: int) -> Iterator[tuple[int, Image.Image, Image.Image]]:

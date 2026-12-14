@@ -33,11 +33,12 @@ class LibraryApiTestCase(unittest.TestCase):
         self.source_bytes = source.read_bytes()
         return history.store_document(source, name, Path(name).suffix)
 
-    def run_on(self, document_id, parser="liteparse", filename="a.pdf"):
+    def run_on(self, document_id, parser="liteparse", filename="a.pdf", boxes=None, status="success",
+               latency=1.0, table_count=0):
         return history.record_run(
-            document_id, filename, parser, parser.title(), status="success", error=None,
-            latency_seconds=1.0, cold_start=False, markdown="# Hi", boxes=[BOX],
-            boxes_note=None, table_count=0,
+            document_id, filename, parser, parser.title(), status=status, error=None,
+            latency_seconds=latency, cold_start=False, markdown="# Hi", boxes=[BOX] if boxes is None else boxes,
+            boxes_note=None, table_count=table_count,
         )
 
 
@@ -122,6 +123,70 @@ class DocumentsEndpointTests(LibraryApiTestCase):
         self.assertEqual(self.client.get(f"/api/documents/{document_id}").status_code, 404)
         self.assertFalse(stored.exists())
         self.assertEqual(self.client.delete(f"/api/documents/{document_id}").status_code, 404)
+
+
+def text_boxes(text, y=0.1):
+    """A block and its words on page 1."""
+    boxes = [{"page": 1, "x0": 0.05, "y0": y, "x1": 0.95, "y1": y + 0.03, "kind": "text", "level": "block", "text": text}]
+    for i, word in enumerate(text.split()):
+        x0 = 0.1 + i * 0.08
+        boxes.append({"page": 1, "x0": x0, "y0": y + 0.005, "x1": x0 + 0.07, "y1": y + 0.025,
+                      "kind": "text", "level": "word", "text": word})
+    return boxes
+
+
+class AgreementEndpointTests(LibraryApiTestCase):
+    BAD_LIST = "Pass 2 to 4 different run ids, like runs=12,13."
+
+    def test_agreement_for_two_runs(self):
+        document_id = self.store()
+        first = self.run_on(document_id, "liteparse", boxes=text_boxes("Total 4,520.00"))
+        second = self.run_on(document_id, "azure", boxes=text_boxes("Total 4,620.00"))
+        r = self.client.get("/api/agreement", params={"runs": f"{first},{second}"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["document_id"], document_id)
+        self.assertEqual([run["run_id"] for run in body["runs"]], [first, second])
+        self.assertEqual(body["runs"][0]["regions"][0]["status"], "disagree")
+        self.assertEqual(body["note"], "Agreement means the parsers read the same text, not that the text is right.")
+
+    def test_bad_run_lists_are_400(self):
+        document_id = self.store()
+        a, b = self.run_on(document_id), self.run_on(document_id, "azure")
+        for runs in ("", f"{a}", "1,2,3,4,5", "a,b", f"{a},{a}"):
+            r = self.client.get("/api/agreement", params={"runs": runs})
+            self.assertEqual((r.status_code, r.json()["detail"]), (400, self.BAD_LIST), runs)
+        self.assertEqual(self.client.get("/api/agreement", params={"runs": f"{a}, {b}"}).status_code, 200)
+
+    def test_missing_run_is_404(self):
+        a = self.run_on(self.store())
+        r = self.client.get("/api/agreement", params={"runs": f"{a},999"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (404, "Run 999 not found."))
+
+    def test_runs_of_different_documents_are_400(self):
+        a = self.run_on(self.store("a.pdf"))
+        b = self.run_on(self.store("b.pdf", data=pdf_bytes([(500, 500)])), filename="b.pdf")
+        r = self.client.get("/api/agreement", params={"runs": f"{a},{b}"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (400, "These runs are of different documents."))
+
+
+class RecommendationEndpointTests(LibraryApiTestCase):
+    def test_recommendation_for_two_runs(self):
+        document_id = self.store()
+        self.run_on(document_id, "liteparse", boxes=text_boxes("Invoice number 42"), latency=1.0)
+        self.run_on(document_id, "azure", boxes=text_boxes("Invoice number 42"), latency=3.0)
+        r = self.client.get(f"/api/documents/{document_id}/recommendation")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual([row["parser_id"] for row in body["rows"]], ["liteparse", "azure"])
+        self.assertEqual([row["agreement"] for row in body["rows"]], [1.0, 1.0])
+        self.assertEqual(body["doctype"], {"type": "digital", "pages": 1, "scanned_pages": 0})
+        self.assertIsNone(body["verdict"]["parser_id"])
+        self.assertIn("read this document the same way (100% agreement)", body["verdict"]["headline"])
+
+    def test_unknown_document_is_404(self):
+        r = self.client.get("/api/documents/nope/recommendation")
+        self.assertEqual((r.status_code, r.json()["detail"]), (404, "Document not found."))
 
 
 if __name__ == "__main__":

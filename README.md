@@ -28,6 +28,8 @@ extracted content, and review available performance metrics.
 -   [Run the application](#run-the-application)
 -   [Use the application](#use-the-application)
 -   [Bounding boxes and compare mode](#bounding-boxes-and-compare-mode)
+-   [Is the text right? Agreement, confidence and the
+    recommendation](#is-the-text-right-agreement-confidence-and-the-recommendation)
 -   [Runs history, documents and parsers](#runs-history-documents-and-parsers)
 -   [Run the tests](#run-the-tests)
 -   [Benchmark methodology and
@@ -51,6 +53,9 @@ extracted content, and review available performance metrics.
 -   **Compare mode:** Run several parsers on the same file and see their
     boxes, speed and output side by side, with "Fastest", "Most detailed
     boxes" and "Most text" badges and a one-click comparison image.
+-   **Correctness signals:** See where the parsers read different text
+    (agreement colours and scores) and which words a parser was unsure
+    of, then get a recommendation and a one-page report per document.
 -   **Benchmark charts:** Latency and invoice-accuracy charts for the
     saved benchmark results.
 -   **Latency reporting:** Inspect processing time for individual runs.
@@ -362,6 +367,79 @@ API endpoints used by these views:
 -   `POST /api/pages` renders a PDF's pages (or an image) to JPEG images
     for the viewer.
 
+## Is the text right? Agreement, confidence and the recommendation
+
+ParseBench has no answer key for your documents, so it cannot say which
+parser read them correctly. It shows two signals instead, and a
+recommendation built from them. None of this calls a parser again or
+spends API credits: it reads the saved runs.
+
+### Agreement between parsers
+
+When two or more parsers have run on the same document, ParseBench
+compares their text place by place on the page.
+
+-   In **Compare** and **Saved comparison**, each card shows
+    **Agreement 94%**: how much of this parser's text the other parsers
+    also read, page by page. A parser that misses text the others found
+    scores lower too.
+-   Pick **Agreement** next to *By type / Black* to colour each block:
+    **green** (the other parsers read the same text there), **amber**
+    (partly the same), **red** (different text, a different number, or
+    missing), **grey** (too little text to check). Click a block to see
+    every parser's reading side by side, with differing numbers in bold.
+-   Numbers are compared after removing formatting, so `$4,520.00` and
+    `4520` count as the same number.
+
+**Agreement is not accuracy.** Parsers can agree on the same wrong text.
+Use the red areas as a list of places to check by eye. Runs saved before
+this feature kept only 300 characters per block; run those parsers again
+for a full comparison.
+
+### Low-confidence words
+
+Azure reports a confidence for every word, and LiteParse for every line
+it reads with OCR. When a run has these, the viewer shows a **Low
+confidence** button that outlines in red the words (or lines) under 80%
+confidence and counts them. Docling and LlamaParse do not report
+confidence.
+
+### Recommendation and report
+
+The document page has a **Recommendation** card, based on each parser's
+latest successful run of that document:
+
+-   Fewer than 2 successful runs: no verdict, run more parsers first.
+-   Exactly 2: no winner, because with two parsers ParseBench cannot tell
+    which one is right. It says whether they agree (90% or more) and, if
+    they do, which is cheaper or faster.
+-   3 or more: the parser with the best agreement wins. Among parsers
+    within 3 points of the best, the cheaper one wins, then the faster.
+    When the winner is a paid parser and a free one is within 5 points,
+    the card names the free one as an alternative.
+
+The reasons are plain sentences from the numbers: agreement, tables
+found, time, cost, whether the PDF is scanned, and low-confidence words.
+The card also shows the document type (digital, scanned or mixed, from
+the PDF's text layer).
+
+-   **Download report** saves a one-page PDF: the verdict and its reasons,
+    every parser's numbers, and page 1 with the recommended parser's
+    blocks coloured by agreement.
+-   **Copy summary** copies the same as plain text, for chat or email.
+
+**Costs are estimates.** `backend/costs.py` holds a list price per page
+for each parser (local parsers are free), with where each number came
+from. Edit it to match your own plan.
+
+New API endpoints:
+
+-   `GET /api/agreement?runs=12,13,14` compares 2–4 saved runs of one
+    document.
+-   `GET /api/documents/{id}/recommendation` returns the verdict, its
+    reasons, the document type and one row per parser.
+-   `GET /api/documents/{id}/report.pdf` returns the report.
+
 ## Runs history, documents and parsers
 
 Every parse you run from **Benchmark** or **Compare** is saved on this
@@ -513,7 +591,12 @@ ParseBench/
 ├── backend/                 # FastAPI application and backend logic
 │   ├── main.py              #   parse endpoint, parser registry, run saving
 │   ├── history.py           #   SQLite run history and stored documents
-│   ├── library_api.py       #   runs, documents and samples endpoints
+│   ├── library_api.py       #   runs, documents, samples, agreement and report endpoints
+│   ├── agreement.py         #   where parsers read the same text, and agreement scores
+│   ├── recommend.py         #   the per-document parser recommendation
+│   ├── report.py            #   the one-page PDF report
+│   ├── doctype.py           #   digital, scanned or mixed PDF
+│   ├── costs.py             #   estimated price per page (edit to match your plan)
 │   └── samples.py           #   sample documents in documents/
 ├── frontend/                # React + TypeScript + Vite application
 ├── documents/               # Sample documents for testing parsers (git-ignored)

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft, Columns2, Download, FileText, FolderOpen, MoreHorizontal,
-  Play, Search, Trash2, UploadCloud, X,
+  ArrowLeft, Check, Columns2, Copy, Download, FileDown, FileText, FolderOpen, MoreHorizontal,
+  Play, Search, Sparkles, Trash2, UploadCloud, X,
 } from 'lucide-react'
 
 import SavedComparison from './SavedComparison'
+import { formatAgreement } from '../lib/agreement'
 import { isPageable } from '../lib/api'
 import { formatBytes } from '../lib/format'
 import {
@@ -12,10 +13,11 @@ import {
   type DocumentDetail, type DocumentSummary, type RunSummary, type SampleDocument,
 } from '../lib/library'
 import {
-  deleteDocument, documentFile, documentFileUrl, getDocument,
-  listDocuments, listSamples, sampleFile, thumbnailUrl,
+  deleteDocument, documentFile, documentFileUrl, getDocument, getRecommendation,
+  listDocuments, listSamples, reportUrl, sampleFile, thumbnailUrl,
 } from '../lib/libraryApi'
 import { PARSERS } from '../lib/parsers'
+import { docTypeLabel, formatCost, summaryText, type Recommendation } from '../lib/recommend'
 
 type DocumentsViewProps = {
   onRun: (file: File) => void
@@ -86,6 +88,64 @@ const STATUS_STYLE = {
 } as const
 const STATUS_LABEL = { success: 'Success', partial: 'Partial', failed: 'Failed', timeout: 'Timed out' } as const
 
+/** The verdict for this document: which parser to use and why, with the report and a copyable summary. */
+function RecommendationCard({ documentId, rec, error }: { documentId: string; rec: Recommendation | null; error: string }) {
+  const [copied, setCopied] = useState<'' | 'copied' | 'failed'>('')
+
+  async function copySummary() {
+    if (!rec) return
+    try {
+      await navigator.clipboard.writeText(summaryText(rec))
+      setCopied('copied')
+    } catch {
+      setCopied('failed')
+    }
+    window.setTimeout(() => setCopied(''), 2000)
+  }
+
+  if (error) {
+    return <p role="alert" className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">Could not load the recommendation: {error}</p>
+  }
+  if (!rec) return <div className="mt-6 h-28 animate-pulse rounded-2xl bg-slate-100" />
+
+  const { verdict } = rec
+  const winner = PARSERS.find((p) => p.id === verdict.parser_id)
+  return (
+    <section className="mt-6 rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/70 to-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-indigo-700">
+            <Sparkles size={12} /> Recommendation
+          </p>
+          <h2 className="mt-2 flex items-start gap-2 text-base font-bold leading-6 text-slate-900">
+            {winner && <span className="mt-1.5 h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: winner.color }} />}
+            {verdict.headline}
+          </h2>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a href={reportUrl(documentId)} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700">
+            <FileDown size={13} /> Download report
+          </a>
+          <button onClick={copySummary} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            {copied === 'copied' ? <Check size={13} /> : <Copy size={13} />}
+            {copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy summary'}
+          </button>
+        </div>
+      </div>
+      {verdict.reasons.length > 0 && (
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-700">
+          {verdict.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      )}
+      {verdict.alternative && <p className="mt-2 text-xs font-medium text-emerald-800">{verdict.alternative}</p>}
+      <div className="mt-3 space-y-1 border-t border-indigo-100 pt-3 text-[11px] leading-4 text-slate-500">
+        {rec.caveats.map((caveat) => <p key={caveat}>{caveat}</p>)}
+        <p>Costs are list-price estimates (≈); edit backend/costs.py to match your plan.</p>
+      </div>
+    </section>
+  )
+}
+
 type DetailProps = {
   documentId: string
   onBack: () => void
@@ -100,6 +160,8 @@ type DetailProps = {
 function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, onCompareRuns, onDeleted }: DetailProps) {
   const [doc, setDoc] = useState<DocumentDetail | null>(null)
   const [loadError, setLoadError] = useState('')
+  const [rec, setRec] = useState<Recommendation | null>(null)
+  const [recError, setRecError] = useState('')
   const [busy, setBusy] = useState('')
   const [actionError, setActionError] = useState('')
 
@@ -108,6 +170,9 @@ function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, 
     getDocument(documentId)
       .then((loaded) => { if (!cancelled) setDoc(loaded) })
       .catch((e) => { if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Could not load this document.') })
+    getRecommendation(documentId)
+      .then((loaded) => { if (!cancelled) setRec(loaded) })
+      .catch((e) => { if (!cancelled) setRecError(e instanceof Error ? e.message : 'Unknown error.') })
     return () => { cancelled = true }
   }, [documentId])
 
@@ -147,6 +212,8 @@ function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, 
   const now = new Date()
   const rows = latestRunPerParser(doc.runs, PARSERS.map((p) => p.id))
   const latestIds = rows.flatMap((row) => (row.latest ? [row.latest.id] : []))
+  const recRows = rec?.rows ?? []
+  const typeLabel = docTypeLabel(rec?.doctype ?? null, doc.extension)
 
   return (
     <div>
@@ -158,6 +225,7 @@ function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, 
           <p className="mt-2 text-xs text-slate-500">
             {facts(doc)}{doc.page_count != null && ` · ${formatBytes(doc.size_bytes)}`} · {plural(doc.run_count, 'run')}
           </p>
+          {typeLabel && <p className="mt-1 text-xs font-medium text-slate-600">{typeLabel}</p>}
           <p className="mt-1 text-xs text-slate-400">Added {formatRunTime(doc.created_at, now)} · Last run {formatRunTime(doc.last_run_at, now)}</p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button onClick={() => withFile('run', onRun)} disabled={!!busy} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
@@ -177,6 +245,8 @@ function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, 
         </div>
       </div>
 
+      <RecommendationCard documentId={doc.id} rec={rec} error={recError} />
+
       <section className="mt-6 rounded-2xl border border-slate-200/80 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div>
@@ -193,7 +263,7 @@ function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, 
           </button>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[620px] text-xs">
+          <table className="w-full min-w-[760px] text-xs">
             <thead className="bg-slate-50 text-[11px] text-slate-500">
               <tr>
                 <th className="px-5 py-2.5 text-left font-semibold">Parser</th>
@@ -201,12 +271,16 @@ function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, 
                 <th className="px-3 py-2.5 text-right font-semibold">Boxes</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Tables</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Characters</th>
+                <th className="px-3 py-2.5 text-right font-semibold" title="How much of this run's text the other parsers also read">Agreement</th>
+                <th className="px-3 py-2.5 text-right font-semibold" title="List-price estimate; edit backend/costs.py">≈ Cost/page</th>
                 <th className="px-5 py-2.5 text-right font-semibold">Runs</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map(({ parserId, latest, runCount }) => {
                 const info = PARSERS.find((p) => p.id === parserId)!
+                const recRow = recRows.find((r) => r.parser_id === parserId)
+                const agreement = latest && recRow?.run_id === latest.id ? recRow.agreement : null
                 return (
                   <tr key={parserId} onClick={latest ? () => onOpenRun(latest.id) : undefined} className={latest ? 'cursor-pointer hover:bg-indigo-50/40' : ''}>
                     <td className="px-5 py-2.5">
@@ -223,9 +297,11 @@ function DocumentDetailPanel({ documentId, onBack, onRun, onCompare, onOpenRun, 
                         <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-700">{boxesLabel(latest)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">{latest.table_count ?? '—'}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">{latest.output_characters.toLocaleString()}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">{formatAgreement(agreement)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">{recRow ? formatCost(recRow.cost_per_page) : '—'}</td>
                       </>
                     ) : (
-                      <td colSpan={4} className="px-3 py-2.5 text-right text-slate-400">{runCount ? 'No successful run' : 'Not run'}</td>
+                      <td colSpan={6} className="px-3 py-2.5 text-right text-slate-400">{runCount ? 'No successful run' : 'Not run'}</td>
                     )}
                     <td className="px-5 py-2.5 text-right tabular-nums text-slate-700">{runCount}</td>
                   </tr>
