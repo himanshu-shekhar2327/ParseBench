@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from backend import history, samples
+from backend import deploy, history, samples
 from backend.agreement import compare_runs
 from backend.annotate import LONG_SIDE_PX, STYLES, annotated_pdf, annotated_zip, draw_agreement
 from backend.pages import (
@@ -52,6 +52,7 @@ def list_runs(
     limit: int = 50,
     offset: int = 0,
 ):
+    deploy.forget_old_documents()
     try:
         runs, total = history.list_runs(
             **_filters(q, parser, status, document), sort=sort, order=order, limit=limit, offset=offset
@@ -166,6 +167,7 @@ def agreement(runs: str = ""):
 
 @router.get("/documents")
 def list_documents(q: str | None = None, format: str | None = None):
+    deploy.forget_old_documents()
     documents, total_bytes = history.list_documents(q=q, format=format)
     return {"documents": documents, "total_bytes": total_bytes}
 

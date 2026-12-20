@@ -1,0 +1,193 @@
+"""Running ParseBench as a shared website (for example a Hugging Face Space):
+the built app served at the same address as the API, an optional password,
+and a public-demo mode that forgets old documents."""
+
+import base64
+import os
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from backend import history, parser_runs
+from backend.main import app
+from tests.helpers import pdf_bytes
+
+DEMO_OFF = {"PARSEBENCH_PUBLIC_DEMO": "", "PARSEBENCH_KEEP_HOURS": "", "PARSEBENCH_PASSWORD": ""}
+
+
+def basic(password: str, user: str = "visitor") -> dict:
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def fake_parser(path):
+    return {"markdown": "# Hi", "boxes": [], "table_count": 0,
+            "boxes_note": None, "cold_start": False, "partial_note": None}
+
+
+def parse(client: TestClient, width: int) -> str:
+    """Parse a PDF unique to `width` with a fake parser; returns its document id."""
+    with mock.patch.dict(parser_runs.PARSER_FUNCTIONS, {"liteparse": fake_parser}):
+        r = client.post("/api/parse/liteparse",
+                        files={"file": (f"doc{width}.pdf", pdf_bytes([(width, 800)]), "application/pdf")})
+    assert r.status_code == 200, r.text
+    return r.json()["document_id"]
+
+
+def age(document_id: str, hours: float) -> None:
+    """Pretend the document was last run `hours` ago."""
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+    with sqlite3.connect(history.data_dir() / "parsebench.db") as db:
+        db.execute("UPDATE documents SET last_run_at = ? WHERE id = ?", (stamp, document_id))
+
+
+class FrontendServingTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+        self.dir = Path(tempfile.mkdtemp(prefix="parsebench-dist-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        (self.dir / "index.html").write_text("<html>ParseBench app</html>", encoding="utf-8")
+        (self.dir / "assets").mkdir()
+        (self.dir / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")
+        patcher = mock.patch.dict(os.environ, {"PARSEBENCH_FRONTEND_DIR": str(self.dir)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_root_serves_the_built_app(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("ParseBench app", r.text)
+        self.assertTrue(r.headers["content-type"].startswith("text/html"))
+
+    def test_built_assets_are_served(self):
+        r = self.client.get("/assets/app.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.text, "console.log(1)")
+
+    def test_api_routes_still_answer(self):
+        self.assertEqual(self.client.get("/api/health").json()["status"], "ok")
+
+    def test_an_unknown_api_path_is_a_json_404_not_the_app(self):
+        r = self.client.get("/api/nothing-here")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json(), {"detail": "Not Found"})
+
+    def test_a_missing_file_is_a_404(self):
+        self.assertEqual(self.client.get("/assets/missing.js").status_code, 404)
+
+    def test_a_path_no_file_can_have_is_a_404_not_a_server_error(self):
+        self.assertEqual(self.client.get("/assets/app%00.js").status_code, 404)
+
+    def test_files_outside_the_app_folder_are_never_served(self):
+        secret = self.dir.parent / f"{self.dir.name}-secret.txt"
+        secret.write_text("top secret", encoding="utf-8")
+        self.addCleanup(secret.unlink)
+        for path in (f"/..%2F{secret.name}", f"/%2E%2E/{secret.name}", f"/assets/..%2F..%2F{secret.name}"):
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 404, path)
+            self.assertNotIn("top secret", r.text)
+
+    def test_without_a_built_app_the_root_describes_the_api(self):
+        with mock.patch.dict(os.environ, {"PARSEBENCH_FRONTEND_DIR": ""}):
+            r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["docs"], "/docs")
+
+
+class PasswordTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+        patcher = mock.patch.dict(os.environ, {**DEMO_OFF, "PARSEBENCH_PASSWORD": "open sesame"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_request_without_the_password_is_refused(self):
+        r = self.client.get("/api/runs")
+        self.assertEqual(r.status_code, 401)
+        self.assertIn("Basic", r.headers["www-authenticate"])
+
+    def test_the_right_password_lets_requests_through(self):
+        self.assertEqual(self.client.get("/api/runs", headers=basic("open sesame")).status_code, 200)
+
+    def test_a_wrong_or_broken_password_is_refused(self):
+        self.assertEqual(self.client.get("/api/runs", headers=basic("guess")).status_code, 401)
+        self.assertEqual(self.client.get("/api/runs", headers={"Authorization": "Basic !!!"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/runs", headers={"Authorization": "Bearer x"}).status_code, 401)
+
+    def test_the_app_page_needs_the_password_too(self):
+        self.assertEqual(self.client.get("/").status_code, 401)
+
+    def test_the_health_check_needs_no_password(self):
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+
+    def test_no_password_set_means_no_login(self):
+        with mock.patch.dict(os.environ, {"PARSEBENCH_PASSWORD": ""}):
+            self.assertEqual(self.client.get("/api/runs").status_code, 200)
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+
+    def test_by_default_it_is_not_a_public_demo(self):
+        with mock.patch.dict(os.environ, DEMO_OFF):
+            self.assertEqual(self.client.get("/api/config").json(), {"public_demo": False, "keep_hours": None})
+
+    def test_a_public_demo_says_how_long_documents_are_kept(self):
+        with mock.patch.dict(os.environ, {**DEMO_OFF, "PARSEBENCH_PUBLIC_DEMO": "1", "PARSEBENCH_KEEP_HOURS": "6"}):
+            self.assertEqual(self.client.get("/api/config").json(), {"public_demo": True, "keep_hours": 6})
+
+    def test_a_public_demo_keeps_documents_24_hours_unless_told_otherwise(self):
+        for hours in ("", "soon", "0", "-3"):
+            with mock.patch.dict(os.environ, {**DEMO_OFF, "PARSEBENCH_PUBLIC_DEMO": "true", "PARSEBENCH_KEEP_HOURS": hours}):
+                self.assertEqual(self.client.get("/api/config").json()["keep_hours"], 24, hours)
+
+
+class ForgetOldDocumentsTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+
+    def test_only_documents_older_than_the_limit_are_deleted(self):
+        with mock.patch.dict(os.environ, DEMO_OFF):
+            old, new = parse(self.client, 701), parse(self.client, 702)
+        stored = history.document_path(old)
+        age(old, 30)
+        age(new, 1)
+        self.assertEqual(history.delete_documents_older_than(24), 1)
+        self.assertIsNone(history.get_document(old))
+        self.assertFalse(stored.exists())
+        self.assertIsNotNone(history.get_document(new))
+
+    def test_a_public_demo_forgets_old_documents_when_someone_parses(self):
+        with mock.patch.dict(os.environ, {**DEMO_OFF, "PARSEBENCH_PUBLIC_DEMO": "1"}):
+            old = parse(self.client, 711)
+            age(old, 25)
+            parse(self.client, 712)
+        self.assertIsNone(history.get_document(old))
+
+    def test_a_public_demo_forgets_old_documents_when_someone_lists_them(self):
+        with mock.patch.dict(os.environ, {**DEMO_OFF, "PARSEBENCH_PUBLIC_DEMO": "1"}):
+            old = parse(self.client, 721)
+            age(old, 25)
+            names = [d["filename"] for d in self.client.get("/api/documents").json()["documents"]]
+            runs = self.client.get("/api/runs", params={"document": old}).json()
+        self.assertNotIn("doc721.pdf", names)
+        self.assertEqual(runs["total"], 0)
+
+    def test_outside_a_public_demo_old_documents_stay(self):
+        with mock.patch.dict(os.environ, DEMO_OFF):
+            old = parse(self.client, 731)
+            age(old, 500)
+            parse(self.client, 732)
+            self.client.get("/api/documents")
+        self.assertIsNotNone(history.get_document(old))
+
+
+if __name__ == "__main__":
+    unittest.main()

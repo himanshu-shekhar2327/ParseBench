@@ -2,6 +2,7 @@
 import type { AgreementResult } from './agreement.ts'
 import { API, readJson, type PagesResult } from './api.ts'
 import type { Recommendation } from './recommend.ts'
+import type { SiteConfig } from './site.ts'
 import {
   annotatedQuery,
   runsQueryString,
@@ -31,6 +32,10 @@ async function fileFrom(path: string, filename: string): Promise<File> {
 
 function withQuery(path: string, query: string): string {
   return query ? `${path}?${query}` : path
+}
+
+export function getSiteConfig(): Promise<SiteConfig> {
+  return getJson('/api/config')
 }
 
 export function listRuns(query: RunQuery): Promise<{ runs: RunSummary[]; total: number }> {

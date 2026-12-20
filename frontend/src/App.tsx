@@ -20,7 +20,9 @@ import {
 import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel, isPartial } from './lib/boxes'
 import { SLOW_PARSE_NOTE, SLOW_PARSE_SECONDS, formatElapsed } from './lib/elapsed'
 import { formatBytes } from './lib/format'
+import { getSiteConfig } from './lib/libraryApi'
 import { PARSERS, defaultCompareSelection, type ParserId } from './lib/parsers'
+import { demoNotice } from './lib/site'
 import { useElapsedSeconds } from './lib/useElapsed'
 
 type OutputFormat = 'json' | 'markdown' | 'text' | 'table'
@@ -126,6 +128,20 @@ export default function App() {
 
     void loadBenchmarkSummary()
 
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const [siteNotice, setSiteNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getSiteConfig()
+      .then((config) => {
+        if (!cancelled) setSiteNotice(demoNotice(config))
+      })
+      .catch(() => {}) // no config means no public demo to warn about
     return () => {
       cancelled = true
     }
@@ -345,7 +361,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-3">
             <span className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-medium text-emerald-700 sm:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Local API
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> {siteNotice ? 'Public demo' : 'Local API'}
             </span>
             <button onClick={() => window.open(`${API}/docs`, '_blank')} className="hidden items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 sm:flex">
               <BookOpen size={15} /> API docs
@@ -353,6 +369,12 @@ export default function App() {
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-bold text-indigo-700">PB</div>
           </div>
         </header>
+
+        {siteNotice && (
+          <div role="note" className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 sm:px-8">
+            <TriangleAlert size={15} className="mt-px shrink-0" /> {siteNotice}
+          </div>
+        )}
 
         <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-8 sm:py-9">
           {/* Always mounted, only hidden: leaving Compare mid-run keeps its

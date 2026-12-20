@@ -5,12 +5,12 @@ import tempfile
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
-from backend import history, library_api, parser_runs
+from backend import deploy, history, library_api, parser_runs
 from backend.benchmark_metrics import get_benchmark_summary
 from backend.boxes import levels_of
 from backend.pages import PAGEABLE_EXTENSIONS, UNSUPPORTED_MESSAGE, UnsupportedPagesFormat, render_pages
@@ -33,6 +33,19 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    """With PARSEBENCH_PASSWORD set, everything but the health check needs it."""
+    expected = deploy.password()
+    if (expected and request.method != "OPTIONS" and request.url.path != deploy.HEALTH_PATH
+            and not deploy.password_ok(request.headers.get("authorization"), expected)):
+        return PlainTextResponse("Password required.", status_code=401,
+                                 headers={"WWW-Authenticate": 'Basic realm="ParseBench"'})
+    return await call_next(request)
+
+
 app.include_router(library_api.router)
 
 
@@ -96,6 +109,10 @@ PARSER_BY_ID = {parser["id"]: parser for parser in PARSERS}
 
 @app.get("/")
 def root():
+    """The app itself when a built frontend is configured; otherwise a pointer to the API."""
+    index = deploy.frontend_file("index.html")
+    if index is not None:
+        return FileResponse(index)
     return {
         "message": "Document Parser Benchmark API",
         "docs": "/docs",
@@ -106,6 +123,12 @@ def root():
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "document-parser-api"}
+
+
+@app.get("/api/config")
+def site_config():
+    """Whether this server is a public demo, and how long it keeps documents."""
+    return deploy.config()
 
 
 @app.get("/api/benchmark/summary")
@@ -259,6 +282,7 @@ async def parse_document(
         )
 
     temp_path = None
+    await run_in_threadpool(deploy.forget_old_documents)
 
     try:
         temp_path, total_bytes = await save_upload(file, extension)
@@ -364,3 +388,15 @@ async def document_pages(file: UploadFile = File(...)):
         await file.close()
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
+
+
+# Registered last, so every API route above wins.
+@app.get("/{path:path}", include_in_schema=False)
+def frontend_files(path: str):
+    """Files of the built frontend (PARSEBENCH_FRONTEND_DIR), never anything outside it."""
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(status_code=404)
+    found = deploy.frontend_file(path)
+    if found is None:
+        raise HTTPException(status_code=404)
+    return FileResponse(found)

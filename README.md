@@ -5,7 +5,7 @@
 ![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![React 19 + TypeScript](https://img.shields.io/badge/React_19-TypeScript-3178C6?logo=react&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-216_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-244_passing-2ea44f)
 ![Runs locally](https://img.shields.io/badge/runs-locally-555555)
 
 ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaParse** and **Azure Document Intelligence**. Upload a PDF, image or Office file and it shows you:
@@ -29,6 +29,7 @@ ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaP
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [Using the app](#using-the-app)
+- [Deploy it online (free)](#deploy-it-online-free)
 - [API reference](#api-reference)
 - [Tests](#tests)
 - [Project structure](#project-structure)
@@ -415,6 +416,43 @@ Open **http://localhost:5173**. The API docs are at http://127.0.0.1:8000/docs a
 
 ---
 
+## Deploy it online (free)
+
+The `Dockerfile` runs the whole app in one container: the backend serves the built frontend on port 7860. A free Hugging Face **CPU basic** Space (2 vCPU, 16 GB RAM) runs it with LiteParse and Docling.
+
+1. Create a Hugging Face account, then a token with **write** access at https://huggingface.co/settings/tokens.
+2. Sign in from your terminal: `.venv/bin/hf auth login`. Paste the token only there.
+3. Commit your changes, then publish the committed code:
+
+   ```bash
+   HF_CLI=.venv/bin/hf bash scripts/deploy_huggingface.sh <your-username>/parsebench
+   ```
+
+   The script creates the Space (public) if it doesn't exist, adds the Space settings to the top of its README, and uploads only the files committed at `HEAD`. Your `.env`, `data/` and other untracked files are never sent. Add `--dry-run` to list the files without uploading anything.
+4. Follow the build in the Space's **Logs** tab. The first build installs PyTorch, Docling and LibreOffice, and downloads the parsers' models into the image, so it takes a while. The app then runs at `https://<your-username>-parsebench.hf.space`.
+
+**What a public Space means:**
+- **Every visitor shares one history.** The image sets `PARSEBENCH_PUBLIC_DEMO=1`, so the app shows a banner saying that uploads are visible to other visitors. Each document is deleted 24 hours after its last run.
+- **History is not kept.** A Space's disk is wiped when it restarts or rebuilds. A free Space sleeps after 48 hours without visitors and wakes on the next visit.
+- **Don't add cloud parser keys to a public Space:** any visitor could spend them. To run the cloud parsers online, make the Space private, or set `PARSEBENCH_PASSWORD` as a Space secret. The app then asks every visitor for that password, with any user name. If the prompt doesn't appear inside the Space page, open the `hf.space` address directly.
+
+| Variable | Set in the image to | What it does |
+|---|---|---|
+| `PARSEBENCH_FRONTEND_DIR` | `/home/user/app/frontend/dist` | The built frontend, served at `/`. Unset when you develop locally. |
+| `PARSEBENCH_DATA_DIR` | `/home/user/data` | Where history is kept. |
+| `PARSEBENCH_PUBLIC_DEMO` | `1` | Shows the shared-history banner and deletes old documents. |
+| `PARSEBENCH_KEEP_HOURS` | `24` | Hours after a document's last run before it is deleted (public demo only). |
+| `PARSEBENCH_PASSWORD` | not set | When set, every request except `/api/health` needs this password (HTTP Basic). |
+
+The image runs on any Docker host:
+
+```bash
+docker build -t parsebench .
+docker run -p 7860:7860 parsebench   # then open http://localhost:7860
+```
+
+---
+
 ## API reference
 
 Full interactive docs are at `/docs` while the backend runs.
@@ -436,6 +474,7 @@ Full interactive docs are at `/docs` while the backend runs.
 | `GET` | `/api/documents/{id}/report.pdf` | The one-page PDF report. |
 | `GET` | `/api/agreement?runs=12,13,14` | Compare 2 to 4 saved runs of one document. |
 | `GET` | `/api/samples`, `/api/samples/file` | Sample documents in `documents/`. |
+| `GET` | `/api/config` | Whether this server is a public demo, and how long it keeps documents. |
 | `GET` | `/api/health` | Health check. |
 
 ---
@@ -443,10 +482,10 @@ Full interactive docs are at `/docs` while the backend runs.
 ## Tests
 
 ```bash
-# Backend: 169 tests (unittest)
+# Backend: 190 tests (unittest)
 python -m unittest discover -s tests -t .
 
-# Frontend: 47 tests, then the type check and lint
+# Frontend: 54 tests, then the type check and lint
 cd frontend
 npm test
 npm run build
@@ -459,7 +498,8 @@ The tests use fake parser responses, so they need no API keys and make no cloud 
 - the PDF report;
 - the time limits;
 - run history;
-- the API endpoints.
+- the API endpoints;
+- deployment: serving the frontend, the password, and deleting old demo documents.
 
 ---
 
@@ -478,12 +518,13 @@ ParseBench/
 │   ├── doctype.py            # digital, scanned or mixed PDF
 │   ├── costs.py              # estimated price per page (edit to match your plan)
 │   ├── pages.py, annotate.py # page images, and boxes drawn on them
+│   ├── deploy.py             # serving the built frontend, password, public-demo cleanup
 │   └── benchmark_metrics.py  # batch results for the Benchmark page
 ├── parsers/                  # one runner per parser
 ├── frontend/src/
 │   ├── components/           # BoxViewer, CompareView, DocumentsView, RunsHistoryView, ...
 │   └── lib/                  # API client, agreement and recommendation helpers
-├── scripts/                  # batch benchmark, evaluation and README chart scripts
+├── scripts/                  # batch benchmark, evaluation, README charts and deployment
 ├── results/                  # batch benchmark CSVs and the invoice answer key
 ├── tests/                    # backend tests
 ├── docs/
@@ -491,6 +532,7 @@ ParseBench/
 │   └── superpowers/          # design notes and implementation plans
 ├── documents/                # sample documents (git-ignored)
 ├── data/                     # your run history (git-ignored)
+├── Dockerfile                # one container for a Hugging Face Space or any Docker host
 ├── requirements.txt
 └── .env.example
 ```
@@ -517,6 +559,7 @@ ParseBench/
 - **Keys stay on the backend.** The frontend never sees them, and the Parsers page shows only the names of missing variables.
 - **Documents stay local** unless you pick a cloud parser, which uploads the file to that provider.
 - **Run history keeps a copy of every document you run** in `data/documents/`. Delete what you should not keep.
+- **A public deployment shares everything with every visitor:** documents, runs and any cloud keys you give it. Read [Deploy it online](#deploy-it-online-free) first.
 - **If a key is ever exposed, revoke or rotate it.** Deleting it from the latest commit is not enough.
 
 ---

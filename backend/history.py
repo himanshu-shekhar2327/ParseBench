@@ -23,7 +23,7 @@ import sqlite3
 import statistics
 import tempfile
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -369,6 +369,17 @@ def document_path(document_id: str) -> Path | None:
 def delete_document(document_id: str) -> bool:
     with _write_lock, _connect() as db:
         return _remove_document(db, document_id)
+
+
+def delete_documents_older_than(hours: float) -> int:
+    """Delete documents, with their runs and stored copies, last run more than
+    `hours` ago. Returns how many were deleted."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+    with _write_lock, _connect() as db:
+        old = [row["id"] for row in db.execute("SELECT id FROM documents WHERE last_run_at < ?", (cutoff,))]
+        for document_id in old:
+            _remove_document(db, document_id)
+    return len(old)
 
 
 def parser_stats() -> dict[str, dict]:

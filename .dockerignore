@@ -1,0 +1,22 @@
+# Secrets and local state never go into an image.
+.env
+.env.*
+!.env.example
+backend.md
+data/
+data-*/
+documents/
+outputs/
+
+# Rebuilt inside the image.
+.venv/
+**/__pycache__/
+**/*.pyc
+frontend/node_modules/
+frontend/dist/
+
+# Not needed to run the app.
+.git/
+.superpowers/
+docs/
+tests/

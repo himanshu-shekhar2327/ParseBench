@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
-import { ApiError, parseFile, readJson, savedRunIdOf } from '../src/lib/api.ts'
+import { ApiError, apiBase, parseFile, readJson, savedRunIdOf } from '../src/lib/api.ts'
 import { getRun } from '../src/lib/libraryApi.ts'
 
 const realFetch = globalThis.fetch
@@ -45,4 +45,18 @@ test('savedRunIdOf tells saved, not saved and not attempted apart', () => {
   assert.equal(savedRunIdOf(new ApiError('Timed out', 504, null)), null) // a save was due but failed
   assert.equal(savedRunIdOf(new ApiError('Unsupported format', 415, null)), undefined) // rejected, never saved
   assert.equal(savedRunIdOf(new TypeError('Failed to fetch')), undefined)
+})
+
+test('apiBase uses the local backend in development and outside Vite', () => {
+  assert.equal(apiBase({ DEV: true }), 'http://127.0.0.1:8000')
+  assert.equal(apiBase(undefined), 'http://127.0.0.1:8000')
+})
+
+test('apiBase uses the same origin in a production build', () => {
+  assert.equal(apiBase({ DEV: false }), '')
+})
+
+test('apiBase prefers VITE_API_URL, without a trailing slash', () => {
+  assert.equal(apiBase({ DEV: false, VITE_API_URL: 'https://parse.example.org/' }), 'https://parse.example.org')
+  assert.equal(apiBase({ DEV: true, VITE_API_URL: 'http://localhost:9000' }), 'http://localhost:9000')
 })

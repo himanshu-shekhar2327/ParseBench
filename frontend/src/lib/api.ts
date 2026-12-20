@@ -1,6 +1,15 @@
 // Types and calls for the ParseBench FastAPI backend.
 
-export const API = 'http://127.0.0.1:8000'
+/**
+ * Where the backend is. VITE_API_URL wins when set; a production build is served by the
+ * backend itself, so it uses the same origin; development (and Node tests) use the local backend.
+ */
+export function apiBase(env?: { DEV?: boolean; VITE_API_URL?: string }): string {
+  if (env?.VITE_API_URL) return env.VITE_API_URL.replace(/\/$/, '')
+  return env?.DEV === false ? '' : 'http://127.0.0.1:8000'
+}
+
+export const API = apiBase(import.meta.env)
 
 export type BoxKind = 'title' | 'text' | 'table' | 'figure' | 'list' | 'header_footer' | 'other'
 export type BoxLevel = 'block' | 'line' | 'word'
