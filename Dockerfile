@@ -1,6 +1,6 @@
 # ParseBench as one container: the FastAPI backend serves the built frontend.
-# Made for a Hugging Face Docker Space (port 7860, user id 1000); runs anywhere
-# Docker does:
+# Listens on $PORT (Google Cloud Run sets 8080), or on 7860 when PORT is unset
+# (a Hugging Face Docker Space). Runs anywhere Docker does:
 #   docker build -t parsebench .
 #   docker run -p 7860:7860 parsebench        -> http://localhost:7860
 # Only the local parsers (LiteParse, Docling) work unless you pass cloud keys
@@ -51,11 +51,11 @@ RUN python scripts/warm_up_parsers.py
 COPY --chown=user --from=frontend /app/frontend/dist frontend/dist
 
 # A public demo by default: uploads are shared with every visitor and deleted
-# 24 hours after their last run. PARSEBENCH_PASSWORD (a Space secret) locks it.
+# 24 hours after their last run. PARSEBENCH_PASSWORD locks it with a password.
 ENV PARSEBENCH_FRONTEND_DIR=/home/user/app/frontend/dist \
     PARSEBENCH_DATA_DIR=/home/user/data \
     PARSEBENCH_PUBLIC_DEMO=1 \
     PARSEBENCH_KEEP_HOURS=24
 
 EXPOSE 7860
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "7860"]
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port \"${PORT:-7860}\""]

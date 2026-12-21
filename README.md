@@ -5,7 +5,7 @@
 ![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![React 19 + TypeScript](https://img.shields.io/badge/React_19-TypeScript-3178C6?logo=react&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-244_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-252_passing-2ea44f)
 ![Runs locally](https://img.shields.io/badge/runs-locally-555555)
 
 ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaParse** and **Azure Document Intelligence**. Upload a PDF, image or Office file and it shows you:
@@ -418,26 +418,58 @@ Open **http://localhost:5173**. The API docs are at http://127.0.0.1:8000/docs a
 
 ## Deploy it online (free)
 
-The `Dockerfile` runs the whole app in one container: the backend serves the built frontend on port 7860. A free Hugging Face **CPU basic** Space (2 vCPU, 16 GB RAM) runs it with LiteParse and Docling.
+The `Dockerfile` runs the whole app in one container: the backend serves the built frontend, on the port in `PORT` (7860 when `PORT` is unset). Online it runs LiteParse and Docling only; cloud parser keys are never sent.
 
-1. Create a Hugging Face account, then a token with **write** access at https://huggingface.co/settings/tokens.
-2. Sign in from your terminal: `.venv/bin/hf auth login`. Paste the token only there.
-3. Commit your changes, then publish the committed code:
+### Google Cloud Run (free tier)
+
+Cloud Run starts the container when someone visits and stops it when nobody has for a while, so a demo fits in the monthly free tier.
+
+1. At https://console.cloud.google.com create a project and link a billing account. Google asks for a card even for the free tier. Then add a budget alert under **Billing → Budgets & alerts**, for example $1, so you get an email if anything starts to cost money.
+2. Install the Google Cloud CLI (https://cloud.google.com/sdk/docs/install), then sign in from your terminal:
 
    ```bash
-   HF_CLI=.venv/bin/hf bash scripts/deploy_huggingface.sh <your-username>/parsebench
+   gcloud auth login
+   gcloud config set project <your-project-id>
+   ```
+3. Commit your changes, then deploy the committed code:
+
+   ```bash
+   bash scripts/deploy_cloudrun.sh
    ```
 
-   The script creates the Space (public) if it doesn't exist, adds the Space settings to the top of its README, and uploads only the files committed at `HEAD`. Your `.env`, `data/` and other untracked files are never sent. Add `--dry-run` to list the files without uploading anything.
-4. Follow the build in the Space's **Logs** tab. The first build installs PyTorch, Docling and LibreOffice, and downloads the parsers' models into the image, so it takes a while. The app then runs at `https://<your-username>-parsebench.hf.space`.
+   The script turns on the Cloud Run, Cloud Build and Artifact Registry services, builds the image in Cloud Build from the files committed at `HEAD`, and deploys it. Your `.env`, `data/` and other untracked files are never sent. Add `--dry-run` to see the files and the commands without running anything. To make visitors enter a password, set `PARSEBENCH_PASSWORD` in your shell before running it.
+4. The first build installs PyTorch, Docling and LibreOffice and downloads the parsers' models into the image, so it can take 20 minutes or more. The script then prints the app's address, `https://parsebench-….run.app`.
 
-**What a public Space means:**
+| Setting | Value | Why |
+|---|---|---|
+| Instances | 0 to 1 | Nothing runs, or is billed, while nobody visits. At most one copy runs, which caps the bill. |
+| CPU billing | only during requests | An idle instance costs nothing. |
+| CPU and memory | 2 vCPU, 4 GiB | Docling's models need the memory. |
+| Request time limit | 15 minutes | Longer than ParseBench's own 10-minute parser limit, so partial results still come back. |
+| Images kept | the newest 2 | Image storage over 0.5 GB is billed. |
+
+**What it costs:** at the time of writing, Cloud Run's free tier is 180,000 vCPU-seconds and 360,000 GiB-seconds a month. With these settings that is about 25 hours of parsing a month. Storing the image costs a few cents a month beyond the free 0.5 GB. Prices change, so check https://cloud.google.com/run/pricing. Anyone with the address can use a public demo; the budget alert tells you if use goes past the free tier, and `PARSEBENCH_PASSWORD` keeps strangers out.
+
+**The first visit after a quiet spell is slow:** the instance has to start, and the first Docling run loads its models.
+
+### Hugging Face Space (needs PRO)
+
+Hugging Face now requires a PRO subscription to run Docker Spaces, even on the free CPU basic hardware. With PRO:
+
+1. Create a token with **write** access at https://huggingface.co/settings/tokens, and sign in from your terminal: `.venv/bin/hf auth login`. Paste the token only there.
+2. Commit your changes, then run `HF_CLI=.venv/bin/hf bash scripts/deploy_huggingface.sh <your-username>/parsebench`. The script creates the Space (public) if it doesn't exist, adds the Space settings to the top of its README, and uploads only the files committed at `HEAD`. Add `--dry-run` to list the files without uploading anything.
+3. Follow the build in the Space's **Logs** tab. The app then runs at `https://<your-username>-parsebench.hf.space`.
+
+### What a public demo means
+
 - **Every visitor shares one history.** The image sets `PARSEBENCH_PUBLIC_DEMO=1`, so the app shows a banner saying that uploads are visible to other visitors. Each document is deleted 24 hours after its last run.
-- **History is not kept.** A Space's disk is wiped when it restarts or rebuilds. A free Space sleeps after 48 hours without visitors and wakes on the next visit.
-- **Don't add cloud parser keys to a public Space:** any visitor could spend them. To run the cloud parsers online, make the Space private, or set `PARSEBENCH_PASSWORD` as a Space secret. The app then asks every visitor for that password, with any user name. If the prompt doesn't appear inside the Space page, open the `hf.space` address directly.
+- **History is not kept.** Cloud Run keeps files in memory and loses them when the instance stops; a Space's disk is wiped when it restarts or rebuilds.
+- **Cloud Run refuses uploads over 32 MB.**
+- **Don't add cloud parser keys to a public demo:** any visitor could spend them. To run the cloud parsers online, set `PARSEBENCH_PASSWORD` first. The app then asks every visitor for that password, with any user name.
 
 | Variable | Set in the image to | What it does |
 |---|---|---|
+| `PORT` | not set (Cloud Run sets 8080) | The port to listen on; 7860 when unset. |
 | `PARSEBENCH_FRONTEND_DIR` | `/home/user/app/frontend/dist` | The built frontend, served at `/`. Unset when you develop locally. |
 | `PARSEBENCH_DATA_DIR` | `/home/user/data` | Where history is kept. |
 | `PARSEBENCH_PUBLIC_DEMO` | `1` | Shows the shared-history banner and deletes old documents. |
@@ -482,7 +514,7 @@ Full interactive docs are at `/docs` while the backend runs.
 ## Tests
 
 ```bash
-# Backend: 190 tests (unittest)
+# Backend: 198 tests (unittest)
 python -m unittest discover -s tests -t .
 
 # Frontend: 54 tests, then the type check and lint
@@ -532,7 +564,7 @@ ParseBench/
 │   └── superpowers/          # design notes and implementation plans
 ├── documents/                # sample documents (git-ignored)
 ├── data/                     # your run history (git-ignored)
-├── Dockerfile                # one container for a Hugging Face Space or any Docker host
+├── Dockerfile                # one container for Cloud Run, a Hugging Face Space or any Docker host
 ├── requirements.txt
 └── .env.example
 ```

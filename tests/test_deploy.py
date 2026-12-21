@@ -3,9 +3,11 @@ the built app served at the same address as the API, an optional password,
 and a public-demo mode that forgets old documents."""
 
 import base64
+import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -187,6 +189,93 @@ class ForgetOldDocumentsTests(unittest.TestCase):
             parse(self.client, 732)
             self.client.get("/api/documents")
         self.assertIsNotNone(history.get_document(old))
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class ContainerStartTests(unittest.TestCase):
+    """The image listens where its host says: Cloud Run sets PORT (8080),
+    a Hugging Face Space expects 7860 and sets nothing."""
+
+    def started_with(self, **env) -> str:
+        """Run the image's CMD with a stand-in uvicorn that prints its arguments."""
+        line = next(l for l in (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+                    if l.startswith("CMD "))
+        command = json.loads(line[len("CMD "):])
+        bin_dir = Path(tempfile.mkdtemp(prefix="parsebench-bin-"))
+        self.addCleanup(shutil.rmtree, bin_dir, ignore_errors=True)
+        fake = bin_dir / "uvicorn"
+        fake.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
+        fake.chmod(0o755)
+        base = {k: v for k, v in os.environ.items() if k != "PORT"}
+        result = subprocess.run(command, env={**base, "PATH": f"{bin_dir}:{base['PATH']}", **env},
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()
+
+    def test_it_listens_on_the_port_the_host_gives(self):
+        args = self.started_with(PORT="8080")
+        self.assertEqual(args[args.index("--port") + 1], "8080")
+
+    def test_without_a_port_it_listens_on_7860(self):
+        args = self.started_with()
+        self.assertEqual(args[args.index("--port") + 1], "7860")
+        self.assertIn("backend.main:app", args)
+
+
+class CloudRunScriptTests(unittest.TestCase):
+    """scripts/deploy_cloudrun.sh --dry-run: what would be sent and run, without gcloud."""
+
+    def dry_run(self, **env) -> str:
+        base = {k: v for k, v in os.environ.items() if k != "PARSEBENCH_PASSWORD"}
+        result = subprocess.run(
+            ["bash", str(ROOT / "scripts" / "deploy_cloudrun.sh"), "--dry-run"],
+            cwd=ROOT, env={**base, "PROJECT": "demo-project", "GCLOUD": "gcloud-is-not-called", **env},
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def deploy_command(self, out: str) -> str:
+        return next(l for l in out.splitlines() if " run deploy " in l)
+
+    def test_it_runs_one_instance_at_most_none_while_idle_and_bills_only_requests(self):
+        deploy = self.deploy_command(self.dry_run())
+        for flag in ("--max-instances 1", "--min-instances 0", "--cpu-throttling",
+                     "--allow-unauthenticated", "--region us-central1"):
+            self.assertIn(flag, deploy)
+
+    def test_it_gives_docling_the_memory_and_time_it_needs(self):
+        deploy = self.deploy_command(self.dry_run())
+        for flag in ("--memory 4Gi", "--cpu 2", "--timeout 900"):
+            self.assertIn(flag, deploy)
+
+    def test_the_image_is_built_from_the_committed_code_and_tagged_with_its_commit(self):
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        out = self.dry_run()
+        image = f"us-central1-docker.pkg.dev/demo-project/parsebench/parsebench:{commit}"
+        build = next(l for l in out.splitlines() if " builds submit " in l)
+        self.assertIn(f"--tag {image}", build)
+        self.assertIn(f"--image {image}", self.deploy_command(out))
+
+    def test_only_committed_files_are_sent(self):
+        files = [l for l in self.dry_run().splitlines() if l.startswith("./")]
+        self.assertIn("./Dockerfile", files)
+        self.assertIn("./backend/main.py", files)
+        for private in ("./.env", "./backend.md"):
+            self.assertNotIn(private, files)
+        self.assertFalse([f for f in files if f.startswith(("./data/", "./.venv/", "./node_modules/"))])
+
+    def test_a_password_goes_in_a_file_never_on_the_command_line(self):
+        out = self.dry_run(PARSEBENCH_PASSWORD="s3cret pass'word")
+        self.assertIn("--env-vars-file", self.deploy_command(out))
+        self.assertNotIn("s3cret", out)
+
+    def test_without_a_password_no_old_password_is_left_set(self):
+        deploy = self.deploy_command(self.dry_run())
+        self.assertIn("--clear-env-vars", deploy)
+        self.assertNotIn("--env-vars-file", deploy)
 
 
 if __name__ == "__main__":
