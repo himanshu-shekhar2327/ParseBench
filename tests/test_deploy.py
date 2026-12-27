@@ -3,11 +3,14 @@ the built app served at the same address as the API, an optional password,
 and a public-demo mode that forgets old documents."""
 
 import base64
+import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -194,13 +197,16 @@ class ForgetOldDocumentsTests(unittest.TestCase):
 ROOT = Path(__file__).resolve().parent.parent
 
 
-class ContainerStartTests(unittest.TestCase):
-    """The image listens where its host says: Cloud Run sets PORT (8080),
-    a Hugging Face Space expects 7860 and sets nothing."""
+DOCKERFILES = ("Dockerfile", "Dockerfile.liteparse")
 
-    def started_with(self, **env) -> str:
+
+class ContainerStartTests(unittest.TestCase):
+    """Both images listen where their host says: Cloud Run sets PORT (8080),
+    Render sets 10000, a Hugging Face Space expects 7860 and sets nothing."""
+
+    def started_with(self, dockerfile: str, **env) -> list:
         """Run the image's CMD with a stand-in uvicorn that prints its arguments."""
-        line = next(l for l in (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        line = next(l for l in (ROOT / dockerfile).read_text(encoding="utf-8").splitlines()
                     if l.startswith("CMD "))
         command = json.loads(line[len("CMD "):])
         bin_dir = Path(tempfile.mkdtemp(prefix="parsebench-bin-"))
@@ -215,13 +221,95 @@ class ContainerStartTests(unittest.TestCase):
         return result.stdout.split()
 
     def test_it_listens_on_the_port_the_host_gives(self):
-        args = self.started_with(PORT="8080")
-        self.assertEqual(args[args.index("--port") + 1], "8080")
+        for dockerfile in DOCKERFILES:
+            args = self.started_with(dockerfile, PORT="10000")
+            self.assertEqual(args[args.index("--port") + 1], "10000", dockerfile)
 
     def test_without_a_port_it_listens_on_7860(self):
-        args = self.started_with()
-        self.assertEqual(args[args.index("--port") + 1], "7860")
-        self.assertIn("backend.main:app", args)
+        for dockerfile in DOCKERFILES:
+            args = self.started_with(dockerfile)
+            self.assertEqual(args[args.index("--port") + 1], "7860", dockerfile)
+            self.assertIn("backend.main:app", args)
+
+
+def packages(requirements: str) -> set:
+    """Package names in a requirements file, without extras, comments or -r lines."""
+    names = set()
+    for line in (ROOT / requirements).read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line and not line.startswith("-"):
+            names.add(re.split(r"[\[<>=!~; ]", line, maxsplit=1)[0].lower())
+    return names
+
+
+class LiteParseImageTests(unittest.TestCase):
+    """The LiteParse-only image for small free hosts (Render: 512 MB of memory)."""
+
+    def test_it_needs_everything_the_full_app_does_except_docling(self):
+        self.assertEqual(packages("requirements-lite.txt"), packages("requirements.txt") - {"docling"})
+
+    def test_it_installs_neither_docling_nor_pytorch(self):
+        text = (ROOT / "Dockerfile.liteparse").read_text(encoding="utf-8")
+        self.assertIn("requirements-lite.txt", text)
+        self.assertNotRegex(text, r"requirements\.txt|torch|docling")
+
+    def test_it_stops_the_liteparse_worker_after_each_run(self):
+        text = (ROOT / "Dockerfile.liteparse").read_text(encoding="utf-8")
+        self.assertRegex(text, r"PARSEBENCH_LOW_MEMORY=1\b")
+        self.assertNotIn("PARSEBENCH_LOW_MEMORY", (ROOT / "Dockerfile").read_text(encoding="utf-8"))
+
+    def test_its_build_checks_liteparse_alone(self):
+        text = (ROOT / "Dockerfile.liteparse").read_text(encoding="utf-8")
+        self.assertIn("RUN python scripts/warm_up_parsers.py liteparse", text)
+
+    def test_render_builds_it_on_the_free_plan(self):
+        import yaml
+
+        blueprint = yaml.safe_load((ROOT / "render.yaml").read_text(encoding="utf-8"))
+        (service,) = blueprint["services"]
+        self.assertEqual(service["type"], "web")
+        self.assertEqual(service["runtime"], "docker")
+        self.assertEqual(service["plan"], "free")
+        self.assertEqual(service["healthCheckPath"], "/api/health")
+        self.assertTrue((ROOT / service["dockerfilePath"]).samefile(ROOT / "Dockerfile.liteparse"))
+
+
+class WarmUpTests(unittest.TestCase):
+    """scripts/warm_up_parsers.py: run the named local parsers once, fail on any error."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import warm_up_parsers
+
+        self.warm = warm_up_parsers
+        self.calls = []
+
+        def fake_run(parser_id, path):
+            self.calls.append((parser_id, Path(path).suffix))
+            return {"markdown": "Invoice 1042"}, 0.1
+
+        for name, value in (("run_parser", fake_run), ("close_parsers", lambda: None)):
+            patcher = mock.patch.object(warm_up_parsers, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        quiet = mock.patch("sys.stdout", new_callable=io.StringIO)
+        self.output = quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def test_with_no_names_it_warms_up_every_local_parser(self):
+        self.assertEqual(self.warm.main([]), 0)
+        self.assertEqual(self.calls, [("liteparse", ".pdf"), ("liteparse", ".png"),
+                                      ("docling", ".pdf"), ("docling", ".png")])
+
+    def test_it_warms_up_only_the_parsers_named(self):
+        self.assertEqual(self.warm.main(["liteparse"]), 0)
+        self.assertEqual({parser for parser, _ in self.calls}, {"liteparse"})
+
+    def test_an_unknown_parser_name_fails_before_running_anything(self):
+        self.assertEqual(self.warm.main(["azure"]), 2)
+        self.assertEqual(self.calls, [])
+        self.assertIn("Unknown local parser: azure", self.output.getvalue())
 
 
 class CloudRunScriptTests(unittest.TestCase):

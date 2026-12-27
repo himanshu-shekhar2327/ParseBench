@@ -1,0 +1,14 @@
+# Render Blueprint: ParseBench as a free web service, with LiteParse only.
+# Render's free plan has 512 MB of memory, too little for Docling's models;
+# for the full app see "Deploy it online (free)" in README.md.
+# In Render: New > Blueprint, pick this repository and branch.
+services:
+  - type: web
+    name: parsebench
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.liteparse
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true

@@ -1,0 +1,55 @@
+# ParseBench with LiteParse only, for small free hosts such as Render's free
+# plan (512 MB of memory, too little for Docling's models). The full image is
+# ./Dockerfile. Listens on $PORT (Render sets 10000), or 7860 when unset:
+#   docker build -f Dockerfile.liteparse -t parsebench-lite .
+#   docker run -p 7860:7860 parsebench-lite     -> http://localhost:7860
+
+# ---- 1. Build the frontend -------------------------------------------------
+FROM node:22-slim AS frontend
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# ---- 2. Backend and LiteParse ----------------------------------------------
+FROM python:3.10-slim-bookworm
+
+# LibreOffice lets LiteParse read DOCX, XLSX and PPTX.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-lite.txt /tmp/requirements-lite.txt
+RUN pip install --no-cache-dir -r /tmp/requirements-lite.txt
+
+RUN useradd --create-home --uid 1000 user
+USER user
+ENV HOME=/home/user \
+    PYTHONUNBUFFERED=1
+WORKDIR /home/user/app
+
+COPY --chown=user backend/ backend/
+COPY --chown=user parsers/ parsers/
+COPY --chown=user results/ results/
+COPY --chown=user scripts/warm_up_parsers.py scripts/
+
+# Download LiteParse's OCR data now, into the image, instead of on the first
+# visitor's parse. Fails the build if LiteParse cannot run.
+RUN python scripts/warm_up_parsers.py liteparse
+
+COPY --chown=user --from=frontend /app/frontend/dist frontend/dist
+
+# A public demo: uploads are shared with every visitor and deleted 24 hours
+# after their last run. PARSEBENCH_PASSWORD locks it with a password.
+# PARSEBENCH_LOW_MEMORY stops LiteParse's worker after every run: measured on
+# a 14.5 MB PDF then a DOCX, the peak drops from 532 MB to 422 MB (limit 512).
+ENV PARSEBENCH_FRONTEND_DIR=/home/user/app/frontend/dist \
+    PARSEBENCH_DATA_DIR=/home/user/data \
+    PARSEBENCH_PUBLIC_DEMO=1 \
+    PARSEBENCH_KEEP_HOURS=24 \
+    PARSEBENCH_LOW_MEMORY=1
+
+EXPOSE 7860
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port \"${PORT:-7860}\""]

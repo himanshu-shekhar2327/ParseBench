@@ -5,7 +5,8 @@ The Dockerfile runs this at build time, so the image ships with them and the
 first visitor does not wait for the downloads.
 
 Usage, from the repository root:
-    python scripts/warm_up_parsers.py
+    python scripts/warm_up_parsers.py              every local parser
+    python scripts/warm_up_parsers.py liteparse    only the parsers named
 """
 
 from __future__ import annotations
@@ -42,13 +43,19 @@ def make_png(path: Path) -> None:
     image.save(path)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    names = sys.argv[1:] if argv is None else argv
+    unknown = [name for name in names if name not in LOCAL_PARSERS]
+    if unknown:
+        print(f"Unknown local parser: {', '.join(unknown)}. Choose from: {', '.join(LOCAL_PARSERS)}")
+        return 2
+    parsers = names or list(LOCAL_PARSERS)
     failures = 0
     with tempfile.TemporaryDirectory(prefix="parsebench_warmup_") as folder:
         documents = [Path(folder) / "warmup.pdf", Path(folder) / "warmup.png"]
         make_pdf(documents[0])
         make_png(documents[1])
-        for parser_id in LOCAL_PARSERS:
+        for parser_id in parsers:
             for document in documents:
                 try:
                     output, seconds = run_parser(parser_id, document)

@@ -82,6 +82,54 @@ class LiteParseTimeoutTests(LocalParserTestCase):
                          "LiteParse took longer than 10 minutes and was stopped.")
 
 
+class LowMemoryTests(LocalParserTestCase):
+    """PARSEBENCH_LOW_MEMORY=1 (small hosts such as Render's free plan): the
+    LiteParse worker keeps ~190 MB after a big PDF, so it is stopped after
+    every run and the next run starts a fresh one."""
+
+    def runs(self, low_memory: str, count: int = 2, parse=None):
+        made = []
+
+        def factory():
+            worker = SimpleNamespace(closed=0)
+            worker.parse = parse or (lambda path: SimpleNamespace(text="hi"))
+            worker.close = lambda: setattr(worker, "closed", worker.closed + 1)
+            made.append(worker)
+            return worker
+
+        cold = []
+        with mock.patch.dict(os.environ, {"PARSEBENCH_LOW_MEMORY": low_memory}), \
+                mock.patch.object(parser_runs, "_new_liteparse", factory):
+            for _ in range(count):
+                try:
+                    cold.append(parser_runs.run_parser("liteparse", Path("a.pdf"))[0]["cold_start"])
+                except RuntimeError:
+                    cold.append("failed")
+        return made, cold
+
+    def test_low_memory_mode_stops_the_worker_after_each_run(self):
+        made, cold = self.runs("1")
+        self.assertEqual([worker.closed for worker in made], [1, 1])
+        self.assertEqual(cold, [True, True])
+        self.assertNotIn("liteparse", parser_runs._instances)
+
+    def test_normally_the_worker_stays_loaded(self):
+        for setting in ("", "0", "no"):
+            parser_runs._instances.clear()
+            made, cold = self.runs(setting)
+            self.assertEqual([worker.closed for worker in made], [0], setting)
+            self.assertEqual(cold, [True, False], setting)
+
+    def test_low_memory_mode_stops_the_worker_after_a_failed_run_too(self):
+        def broken(path):
+            raise RuntimeError("bad file")
+
+        made, cold = self.runs("true", count=1, parse=broken)
+        self.assertEqual(cold, ["failed"])
+        self.assertEqual(made[0].closed, 1)
+        self.assertNotIn("liteparse", parser_runs._instances)
+
+
 def conversion(status, errors):
     """A Docling ConversionResult-like object."""
     document = SimpleNamespace(export_to_markdown=lambda: "# Page 1")

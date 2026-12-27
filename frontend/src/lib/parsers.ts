@@ -24,7 +24,33 @@ export const PARSERS: ParserInfo[] = [
   { id: 'azure', name: 'Azure DI', detail: 'OCR and extraction', color: '#fbbf24', chartColor: '#d97706', execution: 'cloud' },
 ]
 
-/** Compare starts with the free local parsers only; cloud ones use credits. */
-export function defaultCompareSelection(): Set<ParserId> {
-  return new Set(PARSERS.filter((parser) => parser.execution === 'local').map((parser) => parser.id))
+/**
+ * The parsers this server can run (GET /api/parsers), or null while it has not
+ * answered. A deployment may have only some of them, e.g. LiteParse alone.
+ */
+export function readyParserIds(statuses: { id: string; configured: boolean }[] | null): Set<ParserId> | null {
+  if (!statuses) return null
+  return new Set(PARSERS.filter((p) => statuses.some((s) => s.id === p.id && s.configured)).map((p) => p.id))
+}
+
+/** Every parser is offered until the server says which ones it can run. */
+export function isReady(id: ParserId, ready: Set<ParserId> | null): boolean {
+  return ready === null || ready.has(id)
+}
+
+/** Compare starts with the free local parsers the server can run; cloud ones use credits. */
+export function defaultCompareSelection(ready: Set<ParserId> | null = null): Set<ParserId> {
+  return new Set(PARSERS.filter((p) => p.execution === 'local' && isReady(p.id, ready)).map((p) => p.id))
+}
+
+/** The selection without parsers the server can't run, or the default if none are left. */
+export function keepReady(selection: Set<ParserId>, ready: Set<ParserId> | null): Set<ParserId> {
+  const kept = new Set([...selection].filter((id) => isReady(id, ready)))
+  return kept.size ? kept : defaultCompareSelection(ready)
+}
+
+/** The current parser if the server can run it, else the first one it can. */
+export function readyParser(current: string, ready: Set<ParserId> | null): string {
+  if (ready === null || ready.has(current as ParserId)) return current
+  return PARSERS.find((p) => ready.has(p.id))?.id ?? current
 }

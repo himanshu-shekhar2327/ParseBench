@@ -8,6 +8,10 @@ parsers don't take the lock.
 Loaded models are kept for the life of the process: a run that includes model
 loading is reported with ``cold_start=True``.
 
+With PARSEBENCH_LOW_MEMORY=1 (small hosts, e.g. Render's free plan with
+512 MB) LiteParse's worker is stopped after every run: it keeps ~190 MB after
+a big PDF. Each run then starts a fresh worker and counts as a cold start.
+
 Every parser stops at PARSE_TIME_LIMIT_SECONDS. LiteParse runs in a one-worker
 pool with a hard deadline, so a stuck parse is killed and frees the lock.
 Docling stops between page batches and keeps the pages it finished (the run
@@ -92,6 +96,19 @@ def close_parsers() -> None:
 atexit.register(close_parsers)
 
 
+def low_memory() -> bool:
+    return os.environ.get("PARSEBENCH_LOW_MEMORY", "").strip().lower() in ("1", "true", "yes")
+
+
+def _release(name: str) -> None:
+    """Stop and forget a cached parser; the next run creates a new one."""
+    with _instances_lock:
+        instance = _instances.pop(name, None)
+    close = getattr(instance, "close", None)
+    if callable(close):
+        close()
+
+
 def _new_liteparse():
     from liteparse import LiteParse
 
@@ -129,6 +146,9 @@ def parse_with_liteparse(file_path: Path) -> ParseOutput:
         result = parser.parse(file_path)
     except ParseTimeoutError:
         raise ParserTimeout(f"LiteParse took longer than {_LIMIT_MINUTES} minutes and was stopped.") from None
+    finally:
+        if low_memory():
+            _release("liteparse")
     return {
         "markdown": result.text or "",
         "boxes": boxes_from_liteparse(result),

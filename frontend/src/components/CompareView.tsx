@@ -6,7 +6,7 @@ import FileDrop from './FileDrop'
 import { fetchPages, isPageable, parseFile, savedRunIdOf, type PagesResult } from '../lib/api'
 import type { CompareEntry } from '../lib/boxes'
 import { runCompare } from '../lib/compare'
-import { PARSERS, type ParserId } from '../lib/parsers'
+import { PARSERS, isReady, type ParserId } from '../lib/parsers'
 
 type CompareViewProps = {
   file: File | null
@@ -14,13 +14,15 @@ type CompareViewProps = {
   onClearFile: () => void
   /** Held by App so the choice survives page switches; starts local-only. */
   selected: Set<ParserId>
+  /** Parsers this server can run; null offers them all. */
+  ready: Set<ParserId> | null
   onSelectedChange: (next: Set<ParserId>) => void
   onOpenRun: (runId: number) => void
 }
 
 type Run = { id: number; file: File; parserIds: ParserId[] }
 
-export default function CompareView({ file, onSelectFile, onClearFile, selected, onSelectedChange, onOpenRun }: CompareViewProps) {
+export default function CompareView({ file, onSelectFile, onClearFile, selected, onSelectedChange, ready, onOpenRun }: CompareViewProps) {
   const [run, setRun] = useState<Run | null>(null)
   const [entries, setEntries] = useState<Record<string, CompareEntry>>({})
   const [pages, setPages] = useState<{ file: File; result: PagesResult } | null>(null)
@@ -133,18 +135,19 @@ export default function CompareView({ file, onSelectFile, onClearFile, selected,
           <div className="space-y-2.5">
             {PARSERS.map((p) => {
               const on = selected.has(p.id)
+              const available = isReady(p.id, ready)
               return (
                 <button
                   key={p.id}
                   onClick={() => toggleParser(p.id)}
-                  disabled={isRunning}
+                  disabled={isRunning || !available}
                   aria-pressed={on}
                   className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left transition disabled:opacity-60 ${on ? 'border-indigo-300 bg-indigo-50/70 ring-1 ring-indigo-100' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'}`}
                 >
                   <span className="h-3 w-3 rounded-full" style={{ backgroundColor: p.color }} />
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold text-slate-800">{p.name}</div>
-                    <div className="mt-1 text-[10px] text-slate-500">{p.detail}</div>
+                    <div className="mt-1 text-[10px] text-slate-500">{available ? p.detail : 'Not available on this server'}</div>
                   </div>
                   {p.execution === 'cloud' ? (
                     <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700"><Cloud size={11} /> Uses credits</span>

@@ -5,7 +5,7 @@
 ![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![React 19 + TypeScript](https://img.shields.io/badge/React_19-TypeScript-3178C6?logo=react&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-252_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-273_passing-2ea44f)
 ![Runs locally](https://img.shields.io/badge/runs-locally-555555)
 
 ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaParse** and **Azure Document Intelligence**. Upload a PDF, image or Office file and it shows you:
@@ -418,7 +418,27 @@ Open **http://localhost:5173**. The API docs are at http://127.0.0.1:8000/docs a
 
 ## Deploy it online (free)
 
-The `Dockerfile` runs the whole app in one container: the backend serves the built frontend, on the port in `PORT` (7860 when `PORT` is unset). Online it runs LiteParse and Docling only; cloud parser keys are never sent.
+The app runs in one container: the backend serves the built frontend, on the port in `PORT` (7860 when `PORT` is unset). Cloud parser keys are never sent, so online it runs the local parsers only. Parsers the server can't run are greyed out in Benchmark and Compare.
+
+| Option | Parsers | Card needed | Image |
+|---|---|---|---|
+| [Render](#render-free-no-card-liteparse-only) | LiteParse | No | `Dockerfile.liteparse` |
+| [Google Cloud Run](#google-cloud-run-free-tier) | LiteParse and Docling | Yes | `Dockerfile` |
+| [Hugging Face Space](#hugging-face-space-needs-pro) | LiteParse and Docling | PRO subscription | `Dockerfile` |
+
+### Render (free, no card, LiteParse only)
+
+Render's free plan has 512 MB of memory: enough for LiteParse, too little for Docling's models. `render.yaml` describes the service and `Dockerfile.liteparse` builds an image without Docling or PyTorch.
+
+1. Push your branch to GitHub.
+2. Sign up at https://render.com with your GitHub account.
+3. Choose **New → Blueprint**, connect the ParseBench repository and pick the branch. Render reads `render.yaml` and shows one free web service, `parsebench`. Click **Apply**.
+4. Follow the build in the service's **Logs**. The build checks that LiteParse runs before the app goes live. The app then runs at `https://parsebench-….onrender.com`, and Render rebuilds it on every push to that branch.
+
+**What to expect on the free plan:**
+- **It sleeps.** After 15 minutes without visitors the service stops; the next visit waits about a minute for it to start.
+- **It is slower than your computer.** A free instance gets a small share of one CPU. Word, Excel and PowerPoint files are slowest, because LibreOffice converts them first.
+- **Memory is tight.** The image sets `PARSEBENCH_LOW_MEMORY=1`, which stops LiteParse's worker after every run. Measured locally on a 14.5 MB, 16-page PDF followed by a Word file, that keeps the peak at about 420 MB of the 512 MB. Much bigger documents can still run out of memory, and Render then restarts the service.
 
 ### Google Cloud Run (free tier)
 
@@ -463,7 +483,7 @@ Hugging Face now requires a PRO subscription to run Docker Spaces, even on the f
 ### What a public demo means
 
 - **Every visitor shares one history.** The image sets `PARSEBENCH_PUBLIC_DEMO=1`, so the app shows a banner saying that uploads are visible to other visitors. Each document is deleted 24 hours after its last run.
-- **History is not kept.** Cloud Run keeps files in memory and loses them when the instance stops; a Space's disk is wiped when it restarts or rebuilds.
+- **History is not kept.** Render and a Space lose their files when the service sleeps, restarts or rebuilds; Cloud Run keeps files in memory and loses them when the instance stops.
 - **Cloud Run refuses uploads over 32 MB.**
 - **Don't add cloud parser keys to a public demo:** any visitor could spend them. To run the cloud parsers online, set `PARSEBENCH_PASSWORD` first. The app then asks every visitor for that password, with any user name.
 
@@ -475,12 +495,14 @@ Hugging Face now requires a PRO subscription to run Docker Spaces, even on the f
 | `PARSEBENCH_PUBLIC_DEMO` | `1` | Shows the shared-history banner and deletes old documents. |
 | `PARSEBENCH_KEEP_HOURS` | `24` | Hours after a document's last run before it is deleted (public demo only). |
 | `PARSEBENCH_PASSWORD` | not set | When set, every request except `/api/health` needs this password (HTTP Basic). |
+| `PARSEBENCH_LOW_MEMORY` | `1` in `Dockerfile.liteparse`, not set in `Dockerfile` | Stops LiteParse's worker after every run, so it doesn't keep memory between runs. Every run then counts as a cold start. |
 
-The image runs on any Docker host:
+Both images run on any Docker host:
 
 ```bash
-docker build -t parsebench .
-docker run -p 7860:7860 parsebench   # then open http://localhost:7860
+docker build -t parsebench .                                  # LiteParse and Docling
+docker build -f Dockerfile.liteparse -t parsebench-lite .     # LiteParse only
+docker run -p 7860:7860 parsebench                            # then open http://localhost:7860
 ```
 
 ---
@@ -514,10 +536,10 @@ Full interactive docs are at `/docs` while the backend runs.
 ## Tests
 
 ```bash
-# Backend: 198 tests (unittest)
+# Backend: 209 tests (unittest)
 python -m unittest discover -s tests -t .
 
-# Frontend: 54 tests, then the type check and lint
+# Frontend: 64 tests, then the type check and lint
 cd frontend
 npm test
 npm run build
@@ -565,7 +587,10 @@ ParseBench/
 ├── documents/                # sample documents (git-ignored)
 ├── data/                     # your run history (git-ignored)
 ├── Dockerfile                # one container for Cloud Run, a Hugging Face Space or any Docker host
+├── Dockerfile.liteparse      # LiteParse-only image for small free hosts (Render)
+├── render.yaml               # Render Blueprint for the LiteParse-only image
 ├── requirements.txt
+├── requirements-lite.txt     # requirements.txt without Docling
 └── .env.example
 ```
 

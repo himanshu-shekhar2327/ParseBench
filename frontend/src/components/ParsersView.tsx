@@ -119,9 +119,11 @@ export default function ParsersView({ benchmark, onTry }: ParsersViewProps) {
                   </div>
                 )}
               </dl>
-              <button onClick={() => onTry(parser.id)} className="mt-5 inline-flex items-center justify-center gap-2 self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <Play size={12} fill="currentColor" /> Try it on Benchmark
-              </button>
+              {parser.configured && (
+                <button onClick={() => onTry(parser.id)} className="mt-5 inline-flex items-center justify-center gap-2 self-start rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  <Play size={12} fill="currentColor" /> Try it on Benchmark
+                </button>
+              )}
             </article>
           )
         })}

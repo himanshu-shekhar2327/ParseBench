@@ -1,0 +1,24 @@
+# requirements.txt without Docling: the LiteParse-only image (Dockerfile.liteparse)
+# for small free hosts. Keep the two lists in step; a test checks it.
+
+# Backend API
+fastapi
+uvicorn[standard]
+python-multipart
+python-dotenv
+pandas
+
+# Page images, thumbnails, scanned-PDF detection and the PDF report
+pypdfium2
+Pillow
+reportlab
+
+# Parser integrations
+liteparse
+llama-cloud
+azure-ai-documentintelligence
+
+# Test document generation
+python-docx
+openpyxl
+python-pptx

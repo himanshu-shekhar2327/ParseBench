@@ -20,8 +20,8 @@ import {
 import { LEVEL_ORDER, countByLevel, finestCount, finestCountLabel, isPartial } from './lib/boxes'
 import { SLOW_PARSE_NOTE, SLOW_PARSE_SECONDS, formatElapsed } from './lib/elapsed'
 import { formatBytes } from './lib/format'
-import { getSiteConfig } from './lib/libraryApi'
-import { PARSERS, defaultCompareSelection, type ParserId } from './lib/parsers'
+import { getSiteConfig, listParsers } from './lib/libraryApi'
+import { PARSERS, defaultCompareSelection, isReady, keepReady, readyParser, readyParserIds, type ParserId } from './lib/parsers'
 import { demoNotice } from './lib/site'
 import { useElapsedSeconds } from './lib/useElapsed'
 
@@ -159,6 +159,25 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('Benchmark')
   // Compare's parser choice lives here so it survives page switches; local parsers only at first.
   const [compareSelection, setCompareSelection] = useState<Set<ParserId>>(defaultCompareSelection)
+
+  // Which parsers this server can run; null (offer them all) until it answers.
+  const [readyParsers, setReadyParsers] = useState<Set<ParserId> | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    listParsers()
+      .then((statuses) => {
+        if (cancelled) return
+        const ready = readyParserIds(statuses)
+        setReadyParsers(ready)
+        setCompareSelection((current) => keepReady(current, ready))
+        setParser((current) => readyParser(current, ready))
+      })
+      .catch(() => {}) // keep offering every parser; a run that can't work says why
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const [previewTab, setPreviewTab] = useState('output')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -198,7 +217,7 @@ export default function App() {
   /** Load a document (and optionally a parser) on the Benchmark page. Nothing runs until Run is clicked. */
   function openInBenchmark(next: File, parserId?: string) {
     selectFile(next)
-    if (parserId && PARSERS.some((p) => p.id === parserId)) setParser(parserId)
+    if (parserId && PARSERS.some((p) => p.id === parserId)) setParser(readyParser(parserId, readyParsers))
     setOpenRunId(null)
     setActiveNav('Benchmark')
   }
@@ -386,6 +405,7 @@ export default function App() {
               onClearFile={clearFile}
               selected={compareSelection}
               onSelectedChange={setCompareSelection}
+              ready={readyParsers}
               onOpenRun={openRun}
             />
           </div>
@@ -530,11 +550,11 @@ export default function App() {
 
                   <div className="space-y-2.5">
                     {PARSERS.map((p) => (
-                      <button key={p.id} onClick={() => { setParser(p.id); setResult(null); setError('') }} className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left transition ${parser === p.id ? 'border-indigo-300 bg-indigo-50/70 ring-1 ring-indigo-100' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'}`}>
+                      <button key={p.id} disabled={!isReady(p.id, readyParsers)} onClick={() => { setParser(p.id); setResult(null); setError('') }} className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${parser === p.id ? 'border-indigo-300 bg-indigo-50/70 ring-1 ring-indigo-100' : 'border-slate-200 enabled:hover:border-slate-300 enabled:hover:bg-slate-50'}`}>
                         <div className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: `${p.color}18`, color: p.color }}><Layers3 size={18} /></div>
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-bold text-slate-800">{p.name}</div>
-                          <div className="mt-1 text-[10px] text-slate-500">{p.detail}</div>
+                          <div className="mt-1 text-[10px] text-slate-500">{isReady(p.id, readyParsers) ? p.detail : 'Not available on this server'}</div>
                         </div>
                         <div className={`flex h-5 w-5 items-center justify-center rounded-full border ${parser === p.id ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 text-transparent'}`}><Check size={12} /></div>
                       </button>
@@ -760,7 +780,7 @@ export default function App() {
             <ParsersView
               benchmark={benchmarkSummary}
               onTry={(parserId) => {
-                setParser(parserId)
+                setParser(readyParser(parserId, readyParsers))
                 setResult(null)
                 setError('')
                 setErrorRunId(undefined)
