@@ -1,14 +1,16 @@
 # ParseBench
 
-**Run four document parsers on the same file, see exactly where each one found the text, and find the places where they disagree, all on your own computer.**
+**Run four document parsers on the same file, see exactly where each one found the text, and find the places where they disagree.**
 
+[![Live demo](https://img.shields.io/badge/Live_demo-parsebench.onrender.com-46E3B7?logo=render&logoColor=white)](https://parsebench.onrender.com)
 ![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![React 19 + TypeScript](https://img.shields.io/badge/React_19-TypeScript-3178C6?logo=react&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-273_passing-2ea44f)
-![Runs locally](https://img.shields.io/badge/runs-locally-555555)
 
-ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaParse** and **Azure Document Intelligence**. Upload a PDF, image or Office file and it shows you:
+> **Try it now: [parsebench.onrender.com](https://parsebench.onrender.com).** The free demo runs LiteParse only and sleeps when nobody is using it, so the first visit can take about a minute. Uploads are visible to other visitors: use sample or public documents. For all four parsers, [run it on your own computer](#quick-start).
+
+ParseBench is a web app you run on your own computer, or [try online](#try-it-online), for comparing **LiteParse**, **Docling**, **LlamaParse** and **Azure Document Intelligence**. Upload a PDF, image or Office file and it shows you:
 
 - **What each parser extracted:** the text, tables and output size.
 - **Where on the page each parser found it:** bounding boxes drawn on the page.
@@ -19,6 +21,15 @@ ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaP
 
 <sub>A scanned page read by LiteParse and Docling. Green blocks: both parsers read the same text. Red: they didn't. Click a block to see both readings side by side.</sub>
 
+### Key findings
+
+From [the benchmark](#results-from-the-benchmark) on 25 arXiv papers and one synthetic invoice saved in 7 formats:
+
+- **A "successful" run can miss most of the document.** Azure's free tier returned only about the first 2 pages of each paper, and still reported success. [What the agreement check caught](#what-the-agreement-check-caught)
+- **Parsers agree on words more than on numbers.** LiteParse and Docling shared 96% of their words, but only 90% of their numbers.
+- **Tables are the weak spot.** Every parser found 89 to 97% of the invoice fields, but none kept more than 60% of the table rows intact.
+- **LiteParse was the fastest** on digital PDFs: a median of 6.0 s per paper, against about 15 s for Docling and LlamaParse.
+
 ---
 
 ## Contents
@@ -27,6 +38,7 @@ ParseBench is a local web app for comparing **LiteParse**, **Docling**, **LlamaP
 - [What it does](#what-it-does)
 - [Results from the benchmark](#results-from-the-benchmark)
 - [How it works](#how-it-works)
+- [Try it online](#try-it-online)
 - [Quick start](#quick-start)
 - [Using the app](#using-the-app)
 - [Deploy it online (free)](#deploy-it-online-free)
@@ -53,7 +65,7 @@ ParseBench makes those failures visible:
 | Which parser should I use for this document? | Recommends one when at least three parsers ran and agree enough, and explains why in plain sentences. |
 | Can I show this to my team? | A one-page PDF report, a comparison image, CSV export and a copyable summary. |
 
-Nothing leaves your computer unless you choose a cloud parser.
+When you run it on your own computer, nothing leaves it unless you choose a cloud parser. The [live demo](#try-it-online) is a shared public server.
 
 ---
 
@@ -348,6 +360,20 @@ The code is in [`backend/agreement.py`](backend/agreement.py) and [`backend/reco
 
 ---
 
+## Try it online
+
+**[parsebench.onrender.com](https://parsebench.onrender.com)** runs the whole app on Render's free plan.
+
+| On the live demo | On your own computer |
+|---|---|
+| LiteParse only: the free plan's 512 MB of memory is too little for Docling, and cloud keys are never put on a public server | All four parsers, with your own keys for LlamaParse and Azure |
+| Every visitor shares one history, and documents are deleted 24 hours after their last run | Your history stays in `data/` until you delete it |
+| Sleeps after 15 minutes without visitors; the next visit takes about a minute | Always on while the backend runs |
+
+On the demo, LiteParse read the synthetic invoice in about 2 seconds as a PDF, 5 seconds as an image (with OCR) and 11 seconds as a Word file. Don't upload private documents: everything on the demo is visible to other visitors. [Deploy it online](#deploy-it-online-free) explains how to run your own copy.
+
+---
+
 ## Quick start
 
 **Requirements:** Python 3.10 or later, Node.js 22 or later, and Git. Tested with Python 3.10 and Node 22 on Ubuntu 22.04 under WSL. Docling's dependencies are large, and it downloads its models the first time it runs.
@@ -428,7 +454,7 @@ The app runs in one container: the backend serves the built frontend, on the por
 
 ### Render (free, no card, LiteParse only)
 
-Render's free plan has 512 MB of memory: enough for LiteParse, too little for Docling's models. `render.yaml` describes the service and `Dockerfile.liteparse` builds an image without Docling or PyTorch.
+Render's free plan has 512 MB of memory: enough for LiteParse, too little for Docling's models. `render.yaml` describes the service and `Dockerfile.liteparse` builds an image without Docling or PyTorch. The [live demo](https://parsebench.onrender.com) runs this way.
 
 1. Push your branch to GitHub.
 2. Sign up at https://render.com with your GitHub account.
@@ -553,7 +579,8 @@ The tests use fake parser responses, so they need no API keys and make no cloud 
 - the time limits;
 - run history;
 - the API endpoints;
-- deployment: serving the frontend, the password, and deleting old demo documents.
+- deployment: serving the frontend, the password, deleting old demo documents, the Cloud Run script, the LiteParse-only image and its low-memory mode;
+- the app greying out parsers the server can't run.
 
 ---
 
@@ -614,7 +641,8 @@ ParseBench/
 
 - **Never commit `.env`.** It is git-ignored; only `.env.example`, with placeholders, is in the repository.
 - **Keys stay on the backend.** The frontend never sees them, and the Parsers page shows only the names of missing variables.
-- **Documents stay local** unless you pick a cloud parser, which uploads the file to that provider.
+- **Documents stay on your computer** when you run it locally, unless you pick a cloud parser, which uploads the file to that provider.
+- **On the live demo, uploads go to a shared public server.** Other visitors can see them until they are deleted, 24 hours after their last run.
 - **Run history keeps a copy of every document you run** in `data/documents/`. Delete what you should not keep.
 - **A public deployment shares everything with every visitor:** documents, runs and any cloud keys you give it. Read [Deploy it online](#deploy-it-online-free) first.
 - **If a key is ever exposed, revoke or rotate it.** Deleting it from the latest commit is not enough.
@@ -628,6 +656,7 @@ ParseBench/
 - Large blocks, such as a whole table in one Docling or LlamaParse box, make agreement coarse: one wrong cell turns the whole block red.
 - The batch benchmark ran each document once, and Azure's research-paper results are limited by the free tier.
 - Boxes are available for PDFs and images only.
+- The free live demo runs LiteParse only, because Render's free plan has too little memory for Docling.
 
 **Possible next steps:**
 - A small set of documents with verified answers, to measure accuracy as well as agreement.
